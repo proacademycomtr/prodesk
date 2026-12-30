@@ -2773,11 +2773,12 @@
       <div class="card-title"><i class="fa-solid fa-plug"></i> Connection Details</div>
       <div class="form-grid">
         <div class="f-group">
-          <label class="f-label">Server Address</label>
+          <label class="f-label">Server Address (optional)</label>
           <div class="f-wrap">
             <i class="fa-solid fa-server f-icon"></i>
-            <input class="f-input" id="serverAddress" type="text" placeholder="http://TEACHER_SERVER_IP:3001">
+            <input class="f-input" id="serverAddress" type="text" placeholder="Auto — found on the same network">
           </div>
+          <div style="font-size:11px;color:var(--muted);margin-top:6px;">Leave this empty. ProDesk finds your teacher automatically on the same network.</div>
         </div>
         <div class="f-group">
           <label class="f-label">PC Name</label>
@@ -2805,7 +2806,7 @@
       </label>
       <label class="startup-option">
         <input type="checkbox" id="autoConnectCheckbox" checked>
-        <span><strong>Auto-connect to server</strong>Join the class automatically when server URL and your name are saved.</span>
+        <span><strong>Auto-connect to server</strong>Join the class automatically when your name is saved. The teacher is found on the same network.</span>
       </label>
       <p class="startup-hint" id="startupPrefsHint">Install the packaged ProDesk Student app for reliable “start with Windows” on lab PCs.</p>
     </div>
@@ -3032,8 +3033,8 @@
           <div style="font-weight:700;margin:14px 0 6px"><i class="fa-solid fa-plug" style="color:#5b9ef6"></i> 1.
             Joining a session</div>
           <ul style="color:var(--text);font-size:13px;line-height:1.7;padding-left:18px">
-            <li>On the login screen, enter the <b>Server Address</b> your teacher gives you (e.g.
-              <code>http://192.168.10.5:3001</code>) and a <b>PC Name</b> (e.g. LAB-PC-01 — usually set once by your admin).</li>
+            <li>On the login screen, enter a <b>PC Name</b> (e.g. LAB-PC-01 — usually set once by your admin).
+              The <b>Server Address</b> can stay empty: ProDesk finds your teacher on the same network automatically.</li>
             <li>Click <b>Join Session</b>. You're now connected — the teacher can see your screen.</li>
             <li>Make sure you're on the <b>same Wi-Fi / network</b> as the teacher.</li>
           </ul>

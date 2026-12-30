@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const Peer = require('simple-peer');
 const { normalizeServerUrl: normalizeSetupServerUrl } = require('./setup-link');
+const { discoverTeachers } = require('./discovery');
 
 let screenshot = null;
 let activePeer = null;
@@ -19,8 +20,21 @@ try {
 
 
 let socket = null;
-let serverUrl = 'http://localhost:3001';
+let serverUrl = '';
 let isConnected = false;
+// LAN auto-discovery: the student remembers the teacher's stable id instead of
+// its IP address, so a changed DHCP address is found again automatically.
+const TEACHER_ID_STORAGE_KEY = 'teacherId';
+let knownTeacherId = '';
+try { knownTeacherId = localStorage.getItem(TEACHER_ID_STORAGE_KEY) || ''; } catch (_) { /* ignore */ }
+let connectingTeacher = null;
+let autoConnectActive = false;
+let serverAddressDirty = false;
+let connectLoopToken = 0;
+let connectLoopTimer = null;
+let pickerTeachers = [];
+let connectionWatchTimer = null;
+let connectionWatchFailures = 0;
 let screenCaptureInterval = null;
 let remoteControlEnabled = false;
 let isScreenFrozen = false;
@@ -251,7 +265,7 @@ function initializeServerUrl() {
 
     serverUrl = '';
     serverAddressInput.value = '';
-    serverAddressInput.placeholder = 'http://TEACHER_SERVER_IP:3001';
+    serverAddressInput.placeholder = 'Auto — found on the same network';
 }
 
 // ===================================================
@@ -1568,10 +1582,9 @@ function canAutoConnectNow(prefs) {
     if (!prefs || prefs.autoConnect === false) {
         return false;
     }
-    const hasUrl = Boolean((serverUrl || serverAddressInput.value || '').trim());
     const hasName = Boolean((studentNameInput.value || '').trim());
     const hasPc = Boolean((pcNameInput.value || '').trim());
-    return hasUrl && hasName && hasPc && !socket;
+    return hasName && hasPc && !socket;
 }
 
 function tryAutoConnectOnLaunch(launchPayload) {
@@ -1629,6 +1642,7 @@ function applySetupServerUrl(rawUrl, options = {}) {
     try { localStorage.setItem('serverUrl', normalized); } catch (_) { /* ignore */ }
     try { ipcRenderer.send('report-server-url', normalized); } catch (_) { /* ignore */ }
     addLog(`Teacher server set by setup link: ${normalized}`);
+    serverAddressDirty = true;
 
     if (options.connect) {
         clearTimeout(setupLinkConnectTimer);
@@ -1664,6 +1678,10 @@ serverAddressInput.addEventListener('change', (e) => {
     localStorage.setItem('serverUrl', serverUrl); // Remember for next time
 });
 
+serverAddressInput.addEventListener('input', () => {
+    serverAddressDirty = true;
+});
+
 // Persist the name during first-time setup too (not only on connect), so an admin
 // can configure IP + Name once and every future boot auto-connects without retyping.
 studentNameInput.addEventListener('change', (e) => {
@@ -1690,45 +1708,334 @@ consumePendingSetupServerUrl()
 // returns to normal. Cancelled the moment we connect.
 scheduleExamFailsafe();
 
-// Connect to server
-function connectToServer() {
-    const studentName = studentNameInput.value.trim();
-    const pcName = pcNameInput.value.trim();
-    serverUrl = serverAddressInput.value.trim();
+// ===================================================
+// LAN AUTO-DISCOVERY CONNECTION MANAGER
+// The student app does not depend on one IP address. It asks the local
+// network for ProDesk Teacher, connects to the answer, and repeats the search
+// after every disconnect. A changed teacher IP is corrected without user input.
+// ===================================================
+function saveKnownTeacherId(id) {
+    const value = String(id || '').trim();
+    if (!value) return;
+    knownTeacherId = value;
+    try { localStorage.setItem(TEACHER_ID_STORAGE_KEY, value); } catch (_) { /* ignore */ }
+}
 
-    if (!serverUrl) {
-        showNotification('Enter the teacher/server PC IP first, for example http://192.168.10.10:3001');
+function destroySocket() {
+    if (!socket) return;
+    const dead = socket;
+    socket = null;
+    try { dead.removeAllListeners(); } catch (_) { /* ignore */ }
+    try { if (dead.io && dead.io.removeAllListeners) dead.io.removeAllListeners(); } catch (_) { /* ignore */ }
+    try { dead.disconnect(); } catch (_) { /* ignore */ }
+}
+
+function stopConnectionWatchdog() {
+    if (connectionWatchTimer) {
+        clearInterval(connectionWatchTimer);
+        connectionWatchTimer = null;
+    }
+    connectionWatchFailures = 0;
+}
+
+// While connected, check the teacher every 3 seconds. Two failed checks in a
+// row mean the old address is dead (for example the teacher IP changed), so the
+// app starts a fresh search at once instead of waiting for a socket timeout.
+function startConnectionWatchdog() {
+    stopConnectionWatchdog();
+    connectionWatchTimer = setInterval(async () => {
+        if (!socket || !socket.connected || manualDisconnect || !autoConnectActive) return;
+        const url = serverUrl;
+        if (!url) return;
+        let ok = false;
+        try {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 1500);
+            try {
+                const res = await fetch(`${url}/api/v1/health`, { cache: 'no-store', signal: controller.signal });
+                ok = Boolean(res && res.ok);
+            } finally {
+                clearTimeout(timer);
+            }
+        } catch (_) { /* timeout or network error */ }
+        if (ok) {
+            connectionWatchFailures = 0;
+            return;
+        }
+        connectionWatchFailures++;
+        if (connectionWatchFailures < 2) return;
+        addLog('Teacher server is not answering on the old address. Searching again...');
+        stopConnectionWatchdog();
+        isConnected = false;
+        updateConnectionStatus('Reconnecting...', false);
+        destroySocket();
+        scheduleReconnectSoon();
+    }, 3000);
+}
+
+function stopConnectionManager() {
+    connectLoopToken++;
+    autoConnectActive = false;
+    if (connectLoopTimer) {
+        clearTimeout(connectLoopTimer);
+        connectLoopTimer = null;
+    }
+    stopConnectionWatchdog();
+}
+
+function scheduleReconnectSoon() {
+    if (!autoConnectActive || manualDisconnect) return;
+    connectLoopToken++;
+    const token = connectLoopToken;
+    if (connectLoopTimer) clearTimeout(connectLoopTimer);
+    connectLoopTimer = setTimeout(() => {
+        connectLoopTimer = null;
+        if (token !== connectLoopToken) return;
+        void runConnectionCycle(token, {});
+    }, 300);
+}
+
+function scheduleConnectionCycle(token, delayMs) {
+    if (token !== connectLoopToken || !autoConnectActive || manualDisconnect) return;
+    if (connectLoopTimer) clearTimeout(connectLoopTimer);
+    connectLoopTimer = setTimeout(() => {
+        connectLoopTimer = null;
+        if (token !== connectLoopToken) return;
+        void runConnectionCycle(token, {});
+    }, delayMs);
+}
+
+// Ask the LAN for teachers. If the saved teacher answers we stop waiting early.
+// With no saved teacher we wait the full window to collect every answer, so
+// two teachers on one network are both shown to the student.
+async function discoverLanTeachers(timeoutMs) {
+    try {
+        return await discoverTeachers({ knownId: knownTeacherId, timeoutMs });
+    } catch (error) {
+        addLog(`Teacher search failed: ${error && error.message ? error.message : error}`);
+        return [];
+    }
+}
+
+async function runConnectionCycle(token, options = {}) {
+    if (token !== connectLoopToken || !autoConnectActive || manualDisconnect) return;
+    if (socket && socket.connected) return;
+
+    const typedUrl = normalizeSetupServerUrl((serverAddressInput && serverAddressInput.value) || '');
+    const savedUrl = normalizeSetupServerUrl(localStorage.getItem('serverUrl'));
+
+    // A manually typed address (admin action or setup link) is tried first.
+    if (options.preferManual && typedUrl) {
+        const ok = await tryDirectConnect(token, typedUrl, null);
+        if (ok || token !== connectLoopToken) return;
+    }
+
+    updateConnectionStatus(hasEverConnected ? 'Reconnecting...' : 'Searching for teacher...', false);
+    const teachers = await discoverLanTeachers(knownTeacherId ? 1600 : 900);
+    if (token !== connectLoopToken || !autoConnectActive || manualDisconnect) return;
+
+    let selected = null;
+    if (knownTeacherId) {
+        // Saved teacher choice: connect only to that teacher. Never jump to a
+        // different teacher automatically (that would be wrong in a lesson).
+        selected = teachers.find((teacher) => teacher.id === knownTeacherId) || null;
+    } else if (teachers.length === 1) {
+        selected = teachers[0];
+    } else if (teachers.length > 1) {
+        // More than one teacher on this network and no saved choice: let the
+        // student pick once. The choice is saved and reused from now on.
+        showTeacherPicker(teachers);
         return;
     }
 
-    localStorage.setItem('serverUrl', serverUrl); // Save for next time
-    localStorage.setItem('studentName', studentName);
-    try { ipcRenderer.send('report-server-url', serverUrl); } catch (_) {} // for the tray IP-change prompt
+    if (selected) {
+        if (serverAddressInput) serverAddressInput.value = selected.url;
+        const ok = await tryDirectConnect(token, selected.url, selected);
+        if (!ok && token === connectLoopToken) {
+            scheduleConnectionCycle(token, 2500);
+        }
+        return;
+    }
+
+    // No teacher answered. Fall back to the saved address (older teacher app
+    // without discovery, or a network that blocks the discovery broadcast).
+    const fallbackUrl = typedUrl || savedUrl;
+    if (fallbackUrl) {
+        const ok = await tryDirectConnect(token, fallbackUrl, null);
+        if (ok || token !== connectLoopToken) return;
+    }
+    scheduleConnectionCycle(token, 2500);
+}
+
+function connectToTeacher(teacher) {
+    saveKnownTeacherId(teacher.id);
+    hideTeacherPicker();
+    if (serverAddressInput) serverAddressInput.value = teacher.url;
+    try { localStorage.setItem('serverUrl', teacher.url); } catch (_) { /* ignore */ }
+    serverAddressDirty = false;
+    stopConnectionWatchdog();
+    destroySocket();
+    if (!autoConnectActive || manualDisconnect) return;
+    connectLoopToken++;
+    const token = connectLoopToken;
+    updateConnectionStatus('Connecting...', false);
+    void tryDirectConnect(token, teacher.url, teacher).then((ok) => {
+        if (!ok && token === connectLoopToken) scheduleConnectionCycle(token, 2000);
+    });
+}
+
+function tryDirectConnect(token, url, discovered) {
+    return new Promise((resolve) => {
+        if (token !== connectLoopToken || !autoConnectActive || manualDisconnect) {
+            resolve(false);
+            return;
+        }
+        destroySocket();
+        serverUrl = url;
+        if (!discovered) updateConnectionStatus('Connecting...', false);
+        const created = openServerSocket(url, discovered);
+        if (!created) {
+            resolve(false);
+            return;
+        }
+        let settled = false;
+        const finish = (ok) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            try { created.off('connect', onConnect); } catch (_) { /* ignore */ }
+            try { created.off('connect_error', onConnectError); } catch (_) { /* ignore */ }
+            resolve(ok);
+        };
+        const onConnect = () => finish(true);
+        const onConnectError = () => {
+            if (socket === created) destroySocket();
+            finish(false);
+        };
+        const timer = setTimeout(() => {
+            if (socket === created) destroySocket();
+            finish(false);
+        }, 4500);
+        created.once('connect', onConnect);
+        created.once('connect_error', onConnectError);
+    });
+}
+
+// Learn the teacher id from the connected server, so manual/setup-link
+// connections also become discovery-capable on the next launch.
+async function learnTeacherIdentity(url) {
+    if (!url) return;
+    try {
+        const res = await fetch(`${url}/api/teacher-info`, { cache: 'no-store' });
+        if (!res || !res.ok) return;
+        const info = await res.json();
+        if (info && info.id) saveKnownTeacherId(info.id);
+    } catch (_) { /* older server or offline; discovery already saved the id */ }
+}
+
+function createTeacherPicker() {
+    let overlay = document.getElementById('teacherPicker');
+    if (overlay) return overlay;
+    overlay = document.createElement('div');
+    overlay.id = 'teacherPicker';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;display:none;align-items:center;justify-content:center;background:rgba(4,8,18,.72);padding:20px;';
+    overlay.innerHTML = `
+      <div style="width:100%;max-width:420px;background:#111a2e;border:1px solid #2a3a5c;border-radius:14px;padding:20px;color:#e8eeff;font-family:Inter,'Segoe UI',sans-serif;box-shadow:0 18px 50px rgba(0,0,0,.45);">
+        <div style="font-size:15px;font-weight:700;margin-bottom:6px;">Choose your teacher</div>
+        <div style="font-size:12px;color:#9fb0cf;line-height:1.5;margin-bottom:12px;">More than one ProDesk Teacher was found on this network. Select your teacher once. ProDesk remembers the choice.</div>
+        <div id="teacherPickerList" style="display:flex;flex-direction:column;gap:8px;max-height:260px;overflow:auto;"></div>
+        <button id="teacherPickerRetry" type="button" style="margin-top:12px;width:100%;padding:9px;border-radius:9px;border:1px solid #2a3a5c;background:transparent;color:#cdd6e6;font-weight:600;cursor:pointer;">Search again</button>
+      </div>`;
+    document.body.appendChild(overlay);
+    const retry = overlay.querySelector('#teacherPickerRetry');
+    if (retry) retry.addEventListener('click', () => {
+        hideTeacherPicker();
+        restartTeacherSearch();
+    });
+    return overlay;
+}
+
+function hideTeacherPicker() {
+    const overlay = document.getElementById('teacherPicker');
+    if (overlay) overlay.style.display = 'none';
+    pickerTeachers = [];
+}
+
+function showTeacherPicker(teachers) {
+    pickerTeachers = teachers;
+    const overlay = createTeacherPicker();
+    const list = overlay.querySelector('#teacherPickerList');
+    if (!list) return;
+    list.innerHTML = '';
+    teachers.forEach((teacher) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.style.cssText = 'width:100%;text-align:left;padding:11px 13px;border-radius:9px;border:1px solid #2a3a5c;background:#16213a;color:#e8eeff;cursor:pointer;';
+        button.innerHTML = '<div style="font-weight:700;font-size:13px;"></div><div style="font-size:11px;color:#9fb0cf;margin-top:2px;"></div>';
+        const nameEl = button.firstElementChild;
+        const addrEl = button.lastElementChild;
+        if (nameEl) nameEl.textContent = teacher.name || 'ProDesk Teacher';
+        if (addrEl) addrEl.textContent = teacher.url;
+        button.addEventListener('click', () => connectToTeacher(teacher));
+        list.appendChild(button);
+    });
+    overlay.style.display = 'flex';
+}
+
+function restartTeacherSearch() {
+    if (!autoConnectActive || manualDisconnect) {
+        manualDisconnect = false;
+        autoConnectActive = true;
+    }
+    destroySocket();
+    connectLoopToken++;
+    const token = connectLoopToken;
+    updateConnectionStatus('Searching for teacher...', false);
+    void runConnectionCycle(token, {});
+}
+
+// Connect to server
+function connectToServer() {
+    const studentName = studentNameInput.value.trim();
 
     if (!studentName) {
         showNotification('Please enter a PC name (e.g. LAB-PC-01)');
         return;
     }
 
-    updateConnectionStatus('Connecting...', false);
+    const typedUrl = normalizeSetupServerUrl((serverAddressInput && serverAddressInput.value) || '');
+    serverUrl = typedUrl || normalizeSetupServerUrl(localStorage.getItem('serverUrl')) || '';
+    localStorage.setItem('studentName', studentName);
+    if (typedUrl) localStorage.setItem('serverUrl', typedUrl); // Save for next time
+    try { ipcRenderer.send('report-server-url', serverUrl); } catch (_) {} // for the tray IP-change prompt
 
-    // Discard any leftover socket from a previous session before making a new one.
-    if (socket) {
-        try { socket.removeAllListeners(); } catch (_) {}
-        try { socket.disconnect(); } catch (_) {}
-        socket = null;
-    }
+    manualDisconnect = false;
     connectErrorNotified = false;
+    autoConnectActive = true;
+    hideTeacherPicker();
+    stopConnectionWatchdog();
+    destroySocket();
+    connectLoopToken++;
+    const token = connectLoopToken;
+    const preferManual = serverAddressDirty && Boolean(typedUrl);
+    serverAddressDirty = false;
+    updateConnectionStatus('Searching for teacher...', false);
+    void runConnectionCycle(token, { preferManual });
+}
 
+function openServerSocket(url, discovered) {
+    const studentName = studentNameInput.value.trim();
+    const pcName = pcNameInput.value.trim();
+    let created = null;
     try {
-        socket = io(serverUrl, {
+        created = io(url, {
             transports: ['websocket', 'polling'],
-            reconnection: true,
-            reconnectionAttempts: Infinity,
-            reconnectionDelay: 1000,
-            reconnectionDelayMax: 5000,
-            timeout: 20000
+            reconnection: false,
+            timeout: 3500,
+            forceNew: true
         });
+        socket = created;
+        connectingTeacher = discovered || null;
 
         socket.on('connect', () => {
             console.log('Connected to server');
@@ -1740,6 +2047,17 @@ function connectToServer() {
             // (If an exam is still active, the server re-sends the policy right after.)
             cancelExamFailsafe();
             updateConnectionStatus('Connected', true);
+
+            stopConnectionWatchdog();
+            hideTeacherPicker();
+            if (connectingTeacher && connectingTeacher.id) saveKnownTeacherId(connectingTeacher.id);
+            connectingTeacher = null;
+            serverAddressDirty = false;
+            if (serverAddressInput) serverAddressInput.value = serverUrl;
+            try { localStorage.setItem('serverUrl', serverUrl); } catch (_) { /* ignore */ }
+            try { ipcRenderer.send('report-server-url', serverUrl); } catch (_) { /* ignore */ }
+            void learnTeacherIdentity(serverUrl);
+            startConnectionWatchdog();
 
             socket.off('teacher-screen-share-state');
             socket.off('teacher-screen-share-frame');
@@ -1837,49 +2155,28 @@ function connectToServer() {
             scheduleExamFailsafe();
 
             if (manualDisconnect || reason === 'io server disconnect') {
+                stopConnectionManager();
+                destroySocket();
                 handleDisconnect();
                 return;
             }
 
             isConnected = false;
+            stopConnectionWatchdog();
             updateConnectionStatus('Reconnecting...', false);
             updateStudentChatControls();
             showNotification('Connection lost. Reconnecting...');
             addLog(`Connection lost (${reason}). Reconnecting...`);
-        });
-
-        socket.io.on('reconnect_attempt', (attempt) => {
-            updateConnectionStatus('Reconnecting...', false);
-            addLog(`Reconnect attempt ${attempt}`);
-        });
-
-        socket.io.on('reconnect', () => {
-            addLog('Reconnected to server');
+            destroySocket();
+            scheduleReconnectSoon();
         });
 
         socket.on('connect_error', (error) => {
-            console.error('Connection error:', error);
-
-            // Once we've connected successfully, connect_error events are just
-            // transient blips from the background auto-reconnection. The socket
-            // keeps retrying on its own, so show "Reconnecting..." instead of
-            // spamming "Failed to connect" toasts.
+            console.error('Connection error:', error && error.message ? error.message : error);
             if (hasEverConnected || isConnected) {
                 updateConnectionStatus('Reconnecting...', false);
-                return;
-            }
-
-            updateConnectionStatus('Connection Failed', false);
-            updateTeacherStreamControls();
-            updateStudentChatControls();
-
-            // Only toast once per fresh connection attempt, not on every retry.
-            if (!connectErrorNotified) {
-                connectErrorNotified = true;
-                const usingLocalhost = /^(https?:\/\/)?(localhost|127\.0\.0\.1|::1)(:\d+)?/i.test(serverUrl);
-                showNotification(usingLocalhost
-                    ? 'Failed to connect. On different PCs, use the teacher/server IP instead of localhost.'
-                    : 'Failed to connect to server');
+            } else {
+                updateConnectionStatus('Searching for teacher...', false);
             }
         });
 
@@ -2412,10 +2709,10 @@ function connectToServer() {
             }
         });
 
+        return created;
     } catch (error) {
         console.error('Error connecting:', error);
-        updateConnectionStatus('Error', false);
-        showNotification('Connection error');
+        return null;
     }
 }
 
@@ -2423,14 +2720,9 @@ function disconnectFromServer() {
     manualDisconnect = true;
     hasEverConnected = false;
     connectErrorNotified = false;
-    if (socket) {
-        // Fully tear down the socket so the background auto-reconnection
-        // (reconnectionAttempts: Infinity) can't fire 'connect' again and
-        // bounce the student straight back into the session/dashboard.
-        try { socket.removeAllListeners(); } catch (_) {}
-        try { socket.disconnect(); } catch (_) {}
-        socket = null;
-    }
+    stopConnectionManager();
+    destroySocket();
+    hideTeacherPicker();
     handleDisconnect();
     showNotification('You left the session');
 }
@@ -3193,6 +3485,7 @@ ipcRenderer.on('apply-server-ip', (_event, rawIp) => {
     if (!url) return;
     if (serverAddressInput) serverAddressInput.value = url;
     localStorage.setItem('serverUrl', url);
+    serverAddressDirty = true;
     showNotification(`Server changed to ${url} — reconnecting…`);
     addLog(`Admin changed server IP to ${url}`);
     connectToServer();

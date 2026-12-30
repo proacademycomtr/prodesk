@@ -6,7 +6,10 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const Database = require('./database');
+const discovery = require('./discovery');
 const dgram = require('dgram');
+const crypto = require('crypto');
+const os = require('os');
 
 const app = express();
 const server = http.createServer(app);
@@ -29,6 +32,29 @@ const DATA_DIR = process.env.PRODESK_DATA_DIR || __dirname;
 try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
 } catch (_e) { /* ignore */ }
+
+// Stable identity for this Teacher app. Student apps remember this id (not the
+// IP address), so they can find this PC again after the network gives it a new
+// IP address. PRODESK_TEACHER_NAME sets the name students see in the teacher picker.
+function loadOrCreateInstanceInfo() {
+    const file = path.join(DATA_DIR, 'instance.json');
+    const name = String(process.env.PRODESK_TEACHER_NAME || '').trim() || os.hostname() || 'ProDesk Teacher';
+    let id = '';
+    try {
+        const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+        if (parsed && /^[a-f0-9]{16,32}$/i.test(String(parsed.id || ''))) {
+            id = String(parsed.id).toLowerCase();
+        }
+    } catch (_e) { /* create below */ }
+    if (!id) {
+        id = crypto.randomBytes(8).toString('hex');
+        try {
+            fs.writeFileSync(file, JSON.stringify({ id, name }, null, 2), 'utf8');
+        } catch (_e) { /* ignore */ }
+    }
+    return { id, name };
+}
+const INSTANCE_INFO = loadOrCreateInstanceInfo();
 
 // Middleware
 app.use(cors());
@@ -1192,6 +1218,12 @@ function requireApiToken(req, res, next) {
 
 app.get('/api/v1/health', (_req, res) => {
     res.json({ ok: true, name: 'ProDesk', apiVersion: 'v1', time: new Date().toISOString() });
+});
+
+// Public identity of this Teacher app. Student apps store the id after the first
+// connection so later searches pick the same teacher on a shared network.
+app.get('/api/teacher-info', (_req, res) => {
+    res.json({ id: INSTANCE_INFO.id, name: INSTANCE_INFO.name, port: PORT });
 });
 
 app.get('/api/v1/status', requireApiToken, (_req, res) => {
@@ -3288,6 +3320,10 @@ server.on('error', (error) => {
     throw error;
 });
 
+// LAN auto-discovery responder: students ask on UDP 3009 and get this PC's
+// current IP address back. Started only when the server really listens.
+let discoveryResponder = null;
+
 // Start server
 server.listen(PORT, () => {
     console.log('===========================================');
@@ -3296,11 +3332,18 @@ server.listen(PORT, () => {
     console.log(`  Server running on port ${PORT}`);
     console.log(`  http://localhost:${PORT}`);
     console.log('===========================================');
+    discoveryResponder = discovery.createDiscoveryResponder({
+        getInfo: () => ({ id: INSTANCE_INFO.id, name: INSTANCE_INFO.name, port: PORT })
+    });
 });
 
 // Graceful shutdown
 process.on('SIGTERM', () => {
     console.log('SIGTERM received, shutting down gracefully...');
+    if (discoveryResponder) {
+        try { discoveryResponder.close(); } catch (_e) { /* ignore */ }
+        discoveryResponder = null;
+    }
     server.close(() => {
         console.log('Server closed');
         db.close();

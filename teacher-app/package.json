@@ -93,14 +93,15 @@
             "createDesktopShortcut": true,
             "createStartMenuShortcut": true,
             "shortcutName": "ProDesk Teacher",
-            "artifactName": "ProDesk-Teacher-Setup-${version}.${ext}"
+            "artifactName": "ProDesk-Teacher-Setup-${version}.${ext}",
+            "include": "build/installer.nsh"
         },
         "portable": {
             "artifactName": "ProDesk-Teacher-${version}-portable.${ext}"
         },
         "mac": {
             "category": "public.app-category.education",
-      "icon": "build/icon.png",
+            "icon": "build/icon.png",
             "target": [
                 {
                     "target": "dmg",
@@ -128,7 +129,7 @@
         },
         "linux": {
             "category": "Education",
-      "icon": "build/icon.png",
+            "icon": "build/icon.png",
             "maintainer": "ProDesk <info@prodesk.local>",
             "target": [
                 {

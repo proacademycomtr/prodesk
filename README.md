@@ -176,20 +176,21 @@ How ProDesk compares to established commercial classroom-management tools.
 | **Node.js 18+** | Source builds only — <https://nodejs.org> |
 | **Git** | Source builds only — <https://git-scm.com> |
 | **Visual Studio Code** (optional) | Convenient for running both apps side by side — <https://code.visualstudio.com> |
-| **Same LAN / subnet** | Teacher and students must reach each other on port `3001` |
+| **Same LAN / subnet** | Teacher and students must reach each other on TCP `3001` and UDP `3009` (automatic teacher search) |
 | **Administrator rights** | Needed on student PCs for lockdown features (USB, Bluetooth, app restrictions) |
 
 ### Option A — Install the Prebuilt App (end users)
 
-1. On the **teacher PC**, run `ProDesk-Teacher-Setup-1.0.0.exe`.
+1. On the **teacher PC**, run `ProDesk-Teacher-Setup-1.0.0.exe`. The installer adds the
+   firewall rules for TCP `3001` (classroom server) and UDP `3009` (automatic teacher search).
 2. On **each student PC**, run `ProDesk-Student-Setup-1.0.0.exe`.
-3. Find the teacher's IPv4 address — open Command Prompt on the teacher PC and run:
-   ```bat
-   ipconfig
-   ```
-   Look for `IPv4 Address` (e.g. `192.168.1.50`).
-4. In each student app, set the server address to `http://<teacher-ip>:3001`.
-5. Allow ProDesk through Windows Defender Firewall on the teacher PC when prompted (**Private networks**).
+3. On each student PC, enter a **PC Name** and click **Join Session**. Leave **Server Address**
+   empty: ProDesk Student finds the teacher on the same network automatically. If the teacher
+   PC gets a new IP address later, the student app finds it again and reconnects by itself.
+4. Allow ProDesk through Windows Defender Firewall on the teacher PC when prompted (**Private networks**).
+   For source builds or an older install, add the UDP `3009` rule from [`NETWORK_SETUP.md`](NETWORK_SETUP.md).
+5. If the network has more than one teacher PC, the student picks the teacher once from a list
+   and ProDesk remembers the choice.
 
 Jump to [Usage](#usage) to run your first session.
 
@@ -235,9 +236,10 @@ npm install
 npm start
 ```
 
-In the student window, set the server address to **`http://<teacher-ip>:3001`**
-(run `ipconfig` on the teacher PC to find its IPv4 address — e.g. `192.168.1.50`).
-On the same PC for testing, `http://localhost:3001` works.
+In the student window, leave the server address empty and click **Join Session** — ProDesk
+Student finds the teacher automatically on the same network. You can still type an address
+(for example `http://192.168.1.50:3001`) as a fallback. On the same PC for testing,
+`http://localhost:3001` works.
 
 > Hitting a `better-sqlite3` / `NODE_MODULE_VERSION` error on the teacher app? See [Troubleshooting](#troubleshooting) — it is the single most common first-run issue.
 
@@ -248,7 +250,7 @@ On the same PC for testing, `http://localhost:3001` works.
 A typical exam session, end to end:
 
 1. **Launch the Teacher app.** The server starts automatically on port `3001`.
-2. **Students connect.** Each student PC points at `http://<teacher-ip>:3001` and appears as a live tile in the grid.
+2. **Students connect.** Each student PC finds the teacher automatically on the same network and appears as a live tile in the grid.
 3. **Watch the room.** The grid shows live thumbnails. Click any tile to open the full-rate WebRTC view.
 4. **Guide a student.** From the enlarged view, take remote keyboard/mouse control to demonstrate.
 5. **Start exam mode.**
@@ -497,8 +499,8 @@ Only the **teacher app** needs this — the student app has no native database m
 
 Work through these in order:
 
-1. **Right IP?** Run `ipconfig` on the teacher PC and use the `IPv4 Address` of the adapter actually on the lab network. Include the port: `http://192.168.1.50:3001`.
-2. **Firewall.** Allow the teacher app (or TCP port `3001`) through Windows Defender Firewall for **Private** networks.
+1. **Teacher found automatically?** Allow **UDP port `3009`** on the teacher PC for **Private** networks. The student still accepts a typed address (e.g. `http://192.168.1.50:3001` from `ipconfig`) as a fallback.
+2. **Firewall.** Allow the teacher app (or TCP port `3001` and UDP port `3009`) through Windows Defender Firewall for **Private** networks.
 3. **Same subnet.** Teacher and students must be on the same LAN segment. Guest/isolated Wi-Fi and client-isolation switch settings will block it.
 4. **Reachability test.** From a student PC: `ping <teacher-ip>`, then open `http://<teacher-ip>:3001` in a browser.
 5. **Port in use.** If another process holds `3001`, find it with `netstat -ano | findstr :3001`.

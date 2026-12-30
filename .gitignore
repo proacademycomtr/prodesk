@@ -11,6 +11,7 @@ teacher-app/server/*.db
 teacher-app/server/uploads/
 teacher-app/server/chat-uploads/
 teacher-app/server/assignments/
+teacher-app/server/instance.json
 teacher-app/server/.env
 
 # Android build output and signing secrets
