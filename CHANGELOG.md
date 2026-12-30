@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- LAN auto-discovery (UDP port `3009`): ProDesk Student finds ProDesk Teacher on the same network without an IP address, remembers a stable teacher id, reconnects automatically after the teacher PC gets a new IP address, and shows a one-time teacher picker when more than one teacher is on the network
+- Teacher identity endpoint `GET /api/teacher-info` and persisted `instance.json` (`PRODESK_TEACHER_NAME` sets the name shown in the student teacher picker)
+- Teacher Windows installer adds firewall rules for TCP `3001` and UDP `3009`
 - Help Session in ProDesk Teacher: a tunnel-based session (cloudflared + separate help server on `127.0.0.1:3002`) with a share link, 6-digit code, live student screen (about 7 fps), yellow pointer click that fades after ~3 seconds, one-line text message, 30-minute limit and one student per session
 - ProDesk Student Help Session window: approval screen, "teacher connected" bar, **Stop** button, `prodesk://help?server=...&token=...` protocol link, and a transparent click-through always-on-top overlay that draws only the yellow pointer and ring (no mouse or keyboard control)
 - Student setup-link helper: HTTPS tunnel addresses no longer get port `3001` added

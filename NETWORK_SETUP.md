@@ -13,7 +13,10 @@ Server port: **`3001`** · Windows x64
 ## 📡 How it works
 
 The Teacher app runs the server itself — you don't start a separate server. As long as
-every PC is on the same Wi-Fi/LAN, students connect using the Teacher PC's IP.
+every PC is on the same Wi-Fi/LAN, ProDesk Student finds the Teacher PC automatically.
+The student app remembers the teacher's stable id, not its IP address. When the school
+network gives the Teacher PC a new IP address, students find it again in a few seconds
+and reconnect without typing anything.
 
 ```
         Router / Switch (192.168.1.1)
@@ -42,11 +45,15 @@ Look under the Wi-Fi or Ethernet adapter for:
 IPv4 Address. . . . . . . . . . . : 192.168.1.100
 ```
 
-**Step 2 — Allow port `3001` through the firewall** (PowerShell, *Run as Administrator*):
+**Step 2 — Allow ports `3001` (TCP) and `3009` (UDP) through the firewall** (PowerShell, *Run as Administrator*):
 
 ```powershell
 New-NetFirewallRule -DisplayName "ProDesk Server" -Direction Inbound -LocalPort 3001 -Protocol TCP -Action Allow
+New-NetFirewallRule -DisplayName "ProDesk Discovery" -Direction Inbound -LocalPort 3009 -Protocol UDP -Action Allow
 ```
+
+> The Windows installer adds these two rules automatically. Run the commands above only
+> for source builds or an older install. Port `3009` (UDP) is the automatic teacher search.
 
 **Step 3 — Start the Teacher app** (the server is built in):
 
@@ -69,13 +76,12 @@ npm start
    npm start
    ```
 
-3. Set the server address to the Teacher PC's IP:
+3. Leave the **Server Address** empty and click **Join Session**. ProDesk Student finds
+   the Teacher PC on the same network automatically. When the Teacher PC gets a new IP
+   address, the student app finds it again and reconnects by itself.
 
-   ```
-   http://192.168.1.100:3001
-   ```
-
-   > Testing on the same PC: `http://localhost:3001`
+   > You can still type an address (for example `http://192.168.1.100:3001`) as a fallback
+   > when the network blocks the search. Testing on the same PC: `http://localhost:3001`
 
 ---
 
@@ -99,11 +105,13 @@ If the page loads or connects (no timeout), the server is reachable.
 
 | Problem | Fix |
 |---|---|
-| Student can't connect | Check both PCs are on the same network; verify the IP and port `3001` are correct. |
+| Student can't connect | Check both PCs are on the same network; verify port `3001` (TCP) is open on the teacher PC. |
+| Student cannot find the teacher automatically | Allow UDP port `3009` on the teacher PC (firewall rule above). Same subnet/VLAN is required. A saved or typed address still works as a fallback. |
+| Two teachers on one network | Each Teacher app has its own id. A new student picks a teacher once from a list; the choice is saved. A student never switches to another teacher automatically. |
 | Firewall is blocking | Run the `New-NetFirewallRule` command above (admin PowerShell). |
 | `EADDRINUSE :3001` | Another ProDesk/server is already running — close it, or run on a different port with `set PORT=3002`. |
 | Ping works but no connection | Confirm the Teacher app is actually running and the firewall rule exists. |
-| Different network / Wi-Fi | Put them on the same LAN, or join all PCs to one virtual network with a VPN (ZeroTier / Hamachi). |
+| Different network / Wi-Fi | Put them on the same LAN, or join all PCs to one virtual network with a VPN (ZeroTier / Hamachi). The automatic search only works inside one LAN segment. |
 
 ---
 

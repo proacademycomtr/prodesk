@@ -37,14 +37,17 @@ with no cloud and no student data leaving the building.
 
 ## B. Connecting Students to the Teacher
 
-1. **Find the teacher's IP.** The connection address looks like `http://192.168.x.x:3001`.
-   (Find the IP via Windows *Settings → Network*, or run `ipconfig`.)
-2. **On each student PC**, open the Student app and enter:
-   - **Server Address** — the teacher's address, e.g. `http://192.168.10.5:3001`
-   - **Your Name** — the student's name
-   - **PC Name** — auto-filled (the computer's hostname)
+1. **Start the Teacher app** on the teacher PC. No IP address is needed.
+2. **On each student PC**, open the Student app and enter a **PC Name**
+   (auto-filled from the computer's hostname). Leave **Server Address** empty —
+   ProDesk Student finds the teacher automatically on the same network.
+   (An address such as `http://192.168.10.5:3001` still works as a fallback.)
 3. **Click "Join Session".** The student appears on the teacher's Dashboard. Tip: enable
    *Auto-connect* in the student app so lab PCs rejoin automatically.
+4. **Teacher PC gets a new IP address?** The student app finds the teacher again within
+   a few seconds and reconnects by itself. No setting change is needed.
+5. **Two teachers on one network?** A new student sees a list and picks a teacher once.
+   ProDesk remembers the choice. A student never switches to another teacher by itself.
 
 ## C. Dashboard & Live Monitoring
 
