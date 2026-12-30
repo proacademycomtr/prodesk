@@ -5,6 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
 const url = require('url');
+const { spawn } = require('child_process');
 
 // Load .env (kept out of git) — lets you set a fixed secret PRODESK_TEACHER_TOKEN
 // instead of the auto-generated per-PC one. Checked next to this file (dev source /
@@ -315,6 +316,217 @@ ipcMain.handle('unregister-shared-file', (_event, fileId) => {
     return { success: false };
 });
 
+
+// ===== Help Session (tunnel + separate help server on port 3002) =====
+// The help session is separate from the LAN server (port 3001). Only the small
+// help server is exposed through a cloudflared quick tunnel while a session is active.
+const HELP_TUNNEL_TIMEOUT_MS = 25000;
+const HELP_PORT_START = 3002;
+const HELP_PORT_TRIES = 10;
+
+let helpServer = null;
+let helpTunnel = null;
+let helpInfo = null; // { active, token, code, expiresAt, localUrl, publicUrl, shareUrl }
+
+function makeHelpError(code, message) {
+    const error = new Error(message);
+    error.code = code;
+    return error;
+}
+
+function getHelpServerModulePath() {
+    const candidate = path.join(__dirname, 'server', 'help-server.js');
+    return fs.existsSync(candidate) ? candidate : null;
+}
+
+function findCloudflaredBinary() {
+    const binName = process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared';
+    const candidates = [];
+    const envPath = String(process.env.PRODESK_CLOUDFLARED_PATH || '').trim();
+    if (envPath) candidates.push(envPath);
+    candidates.push(path.join(__dirname, 'vendor', 'cloudflared', binName));
+    if (__dirname.includes('app.asar')) {
+        candidates.push(path.join(__dirname.replace('app.asar', 'app.asar.unpacked'), 'vendor', 'cloudflared', binName));
+    }
+    if (process.resourcesPath) {
+        candidates.push(path.join(process.resourcesPath, 'cloudflared', binName));
+        candidates.push(path.join(process.resourcesPath, 'app.asar.unpacked', 'vendor', 'cloudflared', binName));
+    }
+    for (const candidate of candidates) {
+        try {
+            if (candidate && fs.existsSync(candidate)) return candidate;
+        } catch (_e) { /* ignore */ }
+    }
+    // Last resort: cloudflared on PATH.
+    return binName;
+}
+
+function stopHelpTunnel() {
+    const child = helpTunnel;
+    helpTunnel = null;
+    if (child) {
+        try { child.kill(); } catch (_e) { /* ignore */ }
+    }
+}
+
+function startHelpTunnel(localUrl) {
+    return new Promise((resolve, reject) => {
+        const bin = findCloudflaredBinary();
+        let child;
+        try {
+            child = spawn(bin, ['tunnel', '--no-autoupdate', '--url', localUrl], {
+                windowsHide: true,
+                stdio: ['ignore', 'pipe', 'pipe']
+            });
+        } catch (_error) {
+            reject(makeHelpError('cloudflared-missing', 'cloudflared was not found. Install cloudflared or bundle it in the app.'));
+            return;
+        }
+        let settled = false;
+        let output = '';
+        const timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            if (helpTunnel !== child) {
+                try { child.kill(); } catch (_e) { /* ignore */ }
+            }
+            reject(makeHelpError('tunnel-timeout', 'Tunnel did not open in time. Check your internet connection and try again.'));
+        }, HELP_TUNNEL_TIMEOUT_MS);
+        const finish = (fn, value) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            fn(value);
+        };
+        const onData = (chunk) => {
+            output += chunk.toString();
+            if (output.length > 12000) output = output.slice(-12000);
+            const match = output.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
+            if (match && !settled) {
+                helpTunnel = child;
+                finish(resolve, match[0]);
+            }
+        };
+        child.stdout.on('data', onData);
+        child.stderr.on('data', onData);
+        child.on('error', (error) => {
+            if (error && error.code === 'ENOENT') {
+                finish(reject, makeHelpError('cloudflared-missing', 'cloudflared was not found. Install cloudflared or bundle it in the app.'));
+            } else {
+                finish(reject, makeHelpError('tunnel-error', (error && error.message) || 'The tunnel could not start.'));
+            }
+        });
+        child.on('exit', () => {
+            if (!settled) {
+                finish(reject, makeHelpError('tunnel-exit', 'Tunnel closed before it was ready. Check your internet connection and try again.'));
+                return;
+            }
+            if (helpTunnel === child) {
+                helpTunnel = null;
+                if (helpInfo) handleHelpEnded({ reason: 'tunnel' });
+            }
+        });
+    });
+}
+
+function handleHelpEnded(info) {
+    const reason = (info && info.reason) || 'ended';
+    const hadSession = Boolean(helpInfo);
+    helpInfo = null;
+    stopHelpTunnel();
+    const server = helpServer;
+    helpServer = null;
+    if (server) {
+        try { server.close().catch(() => {}); } catch (_e) { /* ignore */ }
+    }
+    if (hadSession && mainWindow && !mainWindow.isDestroyed()) {
+        try { mainWindow.webContents.send('help-session-ended', { reason }); } catch (_e) { /* ignore */ }
+    }
+}
+
+async function startHelpSession() {
+    if (helpInfo && helpInfo.active) {
+        return { ok: true, session: helpInfo };
+    }
+    const modulePath = getHelpServerModulePath();
+    if (!modulePath) {
+        return { ok: false, error: 'Help server module was not found.' };
+    }
+    if (!teacherToken) {
+        try { teacherToken = loadOrCreateTeacherToken(getEmbeddedServerDataDir()); } catch (_e) { /* ignore */ }
+    }
+
+    const { createHelpServer } = require(modulePath);
+    let server = null;
+    let lastError = null;
+    for (let i = 0; i < HELP_PORT_TRIES; i++) {
+        const candidate = createHelpServer({
+            teacherToken,
+            port: HELP_PORT_START + i,
+            onSessionEnded: (endedInfo) => handleHelpEnded(endedInfo)
+        });
+        try {
+            await candidate.listen();
+            server = candidate;
+            break;
+        } catch (error) {
+            lastError = error;
+            try { await candidate.close(); } catch (_e) { /* ignore */ }
+            if (!error || error.code !== 'EADDRINUSE') break;
+        }
+    }
+    if (!server) {
+        return { ok: false, error: 'Help server could not start: ' + ((lastError && lastError.message) || 'port error') };
+    }
+
+    helpServer = server;
+    server.startSession();
+    const localUrl = server.getInfo().localUrl;
+    let publicUrl = '';
+    try {
+        publicUrl = await startHelpTunnel(localUrl);
+    } catch (error) {
+        if (helpServer === server) helpServer = null;
+        helpInfo = null;
+        try { await server.close(); } catch (_e) { /* ignore */ }
+        return { ok: false, error: (error && error.message) || 'The tunnel could not start.' };
+    }
+    server.setPublicUrl(publicUrl);
+    helpInfo = server.getInfo();
+    return { ok: true, session: helpInfo };
+}
+
+async function stopHelpSession() {
+    const server = helpServer;
+    helpServer = null;
+    helpInfo = null;
+    stopHelpTunnel();
+    if (server) {
+        try { await server.close(); } catch (_e) { /* ignore */ }
+    }
+    return { ok: true };
+}
+
+ipcMain.handle('help-session-start', async () => {
+    try {
+        return await startHelpSession();
+    } catch (error) {
+        return { ok: false, error: (error && error.message) || String(error) };
+    }
+});
+
+ipcMain.handle('help-session-stop', async () => {
+    try {
+        return await stopHelpSession();
+    } catch (error) {
+        return { ok: false, error: (error && error.message) || String(error) };
+    }
+});
+
+ipcMain.handle('help-session-info', () => {
+    return (helpInfo && helpInfo.active) ? helpInfo : { active: false };
+});
+
 function createWindow() {
     mainWindow = new BrowserWindow({
         width: 1400,
@@ -424,6 +636,16 @@ ipcMain.handle('show-chat-notification', (_event, payload) => {
         return { ok: true };
     } catch (error) {
         return { ok: false, error: error.message };
+    }
+});
+
+app.on('before-quit', () => {
+    stopHelpTunnel();
+    const server = helpServer;
+    helpServer = null;
+    helpInfo = null;
+    if (server) {
+        try { server.close(); } catch (_e) { /* ignore */ }
     }
 });
 

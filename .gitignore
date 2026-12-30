@@ -23,3 +23,6 @@ android/*.jks
 android/*.keystore
 *.aab
 *.apk
+
+# Bundled cloudflared binaries are downloaded by the release workflow
+teacher-app/vendor/cloudflared/

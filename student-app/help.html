@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src https: wss: http: ws:">
+<title>ProDesk Yardım Oturumu</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+    background: #0d1322;
+    color: #e8eeff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 18px;
+  }
+  .app { width: 100%; max-width: 420px; }
+  .brand {
+    display: flex; align-items: center; gap: 10px;
+    font-size: 13px; font-weight: 700; letter-spacing: .3px;
+    color: #93c5fd; margin-bottom: 18px;
+  }
+  .brand .logo {
+    width: 30px; height: 30px; border-radius: 9px;
+    background: linear-gradient(135deg,#2563eb,#1d4ed8);
+    display: grid; place-items: center; font-size: 15px; color: #fff;
+  }
+  .state[hidden] { display: none !important; }
+  .state {
+    background: #131c30;
+    border: 1px solid #24324e;
+    border-radius: 16px;
+    padding: 24px 20px;
+    text-align: center;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, .35);
+  }
+  h2 { font-size: 18px; margin: 10px 0 8px; line-height: 1.35; }
+  p { font-size: 13px; line-height: 1.6; color: #a9b8d6; margin: 0 0 12px; }
+  .icon { font-size: 34px; line-height: 1; margin-bottom: 4px; }
+  .big-icon {
+    width: 58px; height: 58px; margin: 0 auto 10px; border-radius: 50%;
+    background: rgba(250, 204, 21, .14); border: 2px solid rgba(250, 204, 21, .55);
+    display: grid; place-items: center; font-size: 26px;
+  }
+  ul {
+    text-align: left; margin: 4px 0 18px; padding: 0 0 0 18px;
+    font-size: 12.5px; line-height: 1.75; color: #9fb0cf;
+  }
+  ul b { color: #e8eeff; }
+  .row { display: flex; gap: 10px; }
+  .btn {
+    flex: 1; padding: 12px 14px; border: none; border-radius: 11px;
+    font-size: 14px; font-weight: 700; cursor: pointer;
+    font-family: inherit;
+  }
+  .btn.primary { background: #facc15; color: #1f2937; }
+  .btn.primary:hover { background: #fde047; }
+  .btn.ghost { background: #1d2942; color: #cdd8ee; }
+  .btn.danger { background: #dc2626; color: #fff; width: 100%; }
+  .btn:disabled { opacity: .55; cursor: default; }
+  .badge {
+    display: flex; align-items: center; justify-content: center; gap: 9px;
+    padding: 12px 14px; border-radius: 11px; margin-bottom: 12px;
+    background: rgba(34, 197, 94, .12); border: 1px solid rgba(34, 197, 94, .35);
+    color: #86efac; font-size: 13.5px; font-weight: 700;
+  }
+  .dot {
+    width: 9px; height: 9px; border-radius: 50%; background: #22c55e;
+    box-shadow: 0 0 0 4px rgba(34, 197, 94, .2);
+    animation: pulse 1.4s ease-in-out infinite;
+  }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: .35; }
+  }
+  .teacher-text {
+    margin: 0 0 12px; padding: 11px 13px; border-radius: 11px;
+    background: rgba(250, 204, 21, .12); border: 1px solid rgba(250, 204, 21, .4);
+    color: #fde68a; font-size: 14px; font-weight: 600; line-height: 1.45;
+    word-break: break-word;
+  }
+  .small { font-size: 11.5px; color: #7f90b0; margin: 12px 0 0; }
+  .spinner {
+    width: 34px; height: 34px; margin: 6px auto 14px;
+    border: 3px solid #24324e; border-top-color: #60a5fa; border-radius: 50%;
+    animation: spin .9s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+  <div class="app">
+    <div class="brand"><span class="logo">P</span> ProDesk Yardım Oturumu</div>
+
+    <div id="state-connecting" class="state">
+      <div class="spinner"></div>
+      <h2>Bağlanıyor...</h2>
+      <p>Yardım oturumuna bağlanılıyor. Lütfen bekleyin.</p>
+    </div>
+
+    <div id="state-approve" class="state" hidden>
+      <div class="big-icon">&#128065;</div>
+      <h2>Öğretmen ekranınızı görmek istiyor</h2>
+      <p>Onaylarsanız öğretmen ekranınızı canlı görür ve sarı imleçle yer gösterir.</p>
+      <ul>
+        <li>Fare ve klavyenize erişemez.</li>
+        <li>Kendi fareniz ve klavyeniz çalışmaya devam eder.</li>
+        <li>İstediğiniz an <b>Durdur</b> ile yayını kesebilirsiniz.</li>
+      </ul>
+      <div class="row">
+        <button id="rejectBtn" class="btn ghost" type="button">Reddet</button>
+        <button id="acceptBtn" class="btn primary" type="button">Kabul et ve paylaş</button>
+      </div>
+    </div>
+
+    <div id="state-share" class="state" hidden>
+      <div class="badge"><span class="dot"></span> Öğretmen bağlı — ekranınız paylaşılıyor</div>
+      <div id="teacherText" class="teacher-text" hidden></div>
+      <button id="stopBtn" class="btn danger" type="button">Durdur</button>
+      <p class="small">Yayın siz durdurana kadar sürer. Oturum en fazla 30 dakikadır.</p>
+    </div>
+
+    <div id="state-ended" class="state" hidden>
+      <div class="icon">&#10003;</div>
+      <h2 id="endedTitle">Oturum bitti</h2>
+      <p id="endedText">Bu pencereyi kapatabilirsiniz.</p>
+      <button id="closeBtn" class="btn ghost" type="button">Kapat</button>
+    </div>
+  </div>
+  <script src="help-renderer.js"></script>
+</body>
+</html>

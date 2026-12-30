@@ -6,7 +6,7 @@ const path = require('path');
 const http = require('http');
 const https = require('https');
 const url = require('url');
-const { normalizeServerUrl, parseSetupProtocolUrl } = require('./setup-link');
+const { normalizeServerUrl, parseSetupProtocolUrl, parseHelpProtocolUrl } = require('./setup-link');
 
 // Keep the student client fully alive while minimized / hidden in the tray. Chromium
 // otherwise lowers a background/occluded/minimized window's priority and throttles it,
@@ -24,6 +24,9 @@ let mainWindow;
 let pendingSetupServerUrl = null;
 let powerSaveBlockerId = null;
 let freezeWindows = [];
+let helpWindow = null;
+let helpOverlayWindow = null;
+let pendingHelpLink = null;
 let freezeEnforceInterval = null;
 let remoteControlHelperProcess = null;
 let remoteControlHelperReady = false;
@@ -377,7 +380,23 @@ function deliverSetupServerUrl(serverUrl) {
     }
 }
 
+function deliverHelpLink(link) {
+    if (!link) {
+        return;
+    }
+    pendingHelpLink = link;
+    if (app.isReady()) {
+        pendingHelpLink = null;
+        openHelpWindow(link);
+    }
+}
+
 function handleSetupProtocolUrl(rawUrl) {
+    const helpLink = parseHelpProtocolUrl(rawUrl);
+    if (helpLink) {
+        deliverHelpLink(helpLink);
+        return true;
+    }
     const serverUrl = parseSetupProtocolUrl(rawUrl);
     if (!serverUrl) {
         return false;
@@ -1848,6 +1867,151 @@ function queueRemoteControlCommand(payload) {
     remoteControlHelperProcess.stdin.write(`${JSON.stringify(normalizedPayload)}\n`);
 }
 
+
+// ===== Help Session window (student side) =====
+// The teacher can only see the primary screen and show a yellow pointer. No input
+// from the teacher is executed on this PC. The overlay window is transparent,
+// click-through and always on top.
+function stopHelpOverlay() {
+    const win = helpOverlayWindow;
+    helpOverlayWindow = null;
+    if (win && !win.isDestroyed()) {
+        try { win.destroy(); } catch (_e) { /* ignore */ }
+    }
+}
+
+function ensureHelpOverlayWindow() {
+    if (helpOverlayWindow && !helpOverlayWindow.isDestroyed()) {
+        return helpOverlayWindow;
+    }
+    const display = screen.getPrimaryDisplay();
+    const win = new BrowserWindow({
+        x: display.bounds.x,
+        y: display.bounds.y,
+        width: display.bounds.width,
+        height: display.bounds.height,
+        frame: false,
+        transparent: true,
+        backgroundColor: '#00000000',
+        alwaysOnTop: true,
+        skipTaskbar: true,
+        focusable: false,
+        resizable: false,
+        movable: false,
+        minimizable: false,
+        maximizable: false,
+        fullscreenable: false,
+        closable: false,
+        hasShadow: false,
+        show: false,
+        webPreferences: {
+            nodeIntegration: true,
+            contextIsolation: false,
+            backgroundThrottling: false
+        }
+    });
+    win.setIgnoreMouseEvents(true, { forward: true });
+    win.setAlwaysOnTop(true, 'screen-saver');
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    win.setMenuBarVisibility(false);
+    win.loadFile('help-overlay.html');
+    win.on('closed', () => {
+        if (helpOverlayWindow === win) {
+            helpOverlayWindow = null;
+        }
+    });
+    helpOverlayWindow = win;
+    return win;
+}
+
+function openHelpWindow(link) {
+    if (!link) {
+        return;
+    }
+    if (helpWindow && !helpWindow.isDestroyed()) {
+        stopHelpOverlay();
+        try {
+            helpWindow.loadFile('help.html', { query: { server: link.serverUrl, token: link.token } });
+            helpWindow.show();
+            helpWindow.focus();
+            return;
+        } catch (_e) { /* fall through and create a new window */ }
+    }
+    stopHelpOverlay();
+    helpWindow = new BrowserWindow({
+        width: 460,
+        height: 580,
+        resizable: false,
+        minimizable: true,
+        maximizable: false,
+        fullscreenable: false,
+        skipTaskbar: false,
+        title: 'ProDesk Yardım Oturumu',
+        icon: getAppIconImage(),
+        show: false,
+        webPreferences: {
+            nodeIntegration: true,
+            contextIsolation: false,
+            backgroundThrottling: false
+        }
+    });
+    helpWindow.setMenuBarVisibility(false);
+    helpWindow.loadFile('help.html', { query: { server: link.serverUrl, token: link.token } });
+    helpWindow.once('ready-to-show', () => {
+        if (helpWindow && !helpWindow.isDestroyed()) {
+            helpWindow.show();
+            helpWindow.focus();
+        }
+    });
+    helpWindow.on('closed', () => {
+        helpWindow = null;
+        stopHelpOverlay();
+    });
+}
+
+ipcMain.on('help-overlay-show', () => {
+    if (!helpWindow || helpWindow.isDestroyed()) {
+        return;
+    }
+    const win = ensureHelpOverlayWindow();
+    const show = () => {
+        if (!win || win.isDestroyed()) return;
+        try { win.webContents.send('help-overlay-clear'); } catch (_e) { /* ignore */ }
+        try { win.showInactive(); } catch (_e) { /* ignore */ }
+    };
+    if (win.webContents.isLoading()) {
+        win.webContents.once('did-finish-load', show);
+    } else {
+        show();
+    }
+});
+
+ipcMain.on('help-overlay-pointer', (_event, payload) => {
+    if (!helpWindow || helpWindow.isDestroyed()) {
+        return;
+    }
+    if (!payload || typeof payload.x !== 'number' || typeof payload.y !== 'number') {
+        return;
+    }
+    const win = ensureHelpOverlayWindow();
+    const send = () => {
+        if (!win || win.isDestroyed()) return;
+        try {
+            win.webContents.send('help-overlay-pointer', { x: payload.x, y: payload.y });
+            if (!win.isVisible()) win.showInactive();
+        } catch (_e) { /* ignore */ }
+    };
+    if (win.webContents.isLoading()) {
+        win.webContents.once('did-finish-load', send);
+    } else {
+        send();
+    }
+});
+
+ipcMain.on('help-overlay-hide', () => {
+    stopHelpOverlay();
+});
+
 function createWindow() {
     const startInTrayOnly = launchInBackground;
 
@@ -2190,6 +2354,11 @@ app.on('ready', () => {
         createTray();
         createWindow();
         startWatchdog();
+        if (pendingHelpLink) {
+            const link = pendingHelpLink;
+            pendingHelpLink = null;
+            openHelpWindow(link);
+        }
     });
 });
 
@@ -3291,5 +3460,6 @@ app.on('before-quit', () => {
     }
     stopRemoteControlHelper();
     hideFreezeOverlay();
+    stopHelpOverlay();
     teacherScreenShareWindowActive = false;
 });
