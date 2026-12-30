@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Help Session in ProDesk Teacher: a tunnel-based session (cloudflared + separate help server on `127.0.0.1:3002`) with a share link, 6-digit code, live student screen (about 7 fps), yellow pointer click that fades after ~3 seconds, one-line text message, 30-minute limit and one student per session
+- ProDesk Student Help Session window: approval screen, "teacher connected" bar, **Stop** button, `prodesk://help?server=...&token=...` protocol link, and a transparent click-through always-on-top overlay that draws only the yellow pointer and ring (no mouse or keyboard control)
+- Student setup-link helper: HTTPS tunnel addresses no longer get port `3001` added
+- Release workflow downloads `cloudflared` into `teacher-app/vendor/cloudflared/` for Windows, macOS and Linux builds
 - Download website in `docs/` (Turkish and English) with platform downloads for Windows, macOS and Linux, and a Google Play ("coming soon") entry for the Android student app, a teacher-IP student page generator, and QR codes
 - GitHub Actions workflow `.github/workflows/release.yml` that builds desktop installers for Windows, macOS and Linux and publishes fixed-name assets to GitHub Releases
 - `prodesk://setup?server=...` protocol link in ProDesk Student: setup links save the teacher server address and auto-connect without typing an IP

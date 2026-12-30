@@ -4511,6 +4511,11 @@ function switchView(viewName) {
             pageTitle.textContent = 'Power Management';
             if (typeof window.ldRefreshPower === 'function') window.ldRefreshPower();
             break;
+        case 'help-session':
+            document.getElementById('helpSessionView').style.display = 'block';
+            pageTitle.textContent = 'Help Session';
+            if (typeof window.ldInitHelpSession === 'function') window.ldInitHelpSession();
+            break;
         case 'settings':
             settingsView.style.display = 'block';
             pageTitle.textContent = 'Settings';

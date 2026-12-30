@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>ProDesk Pointer</title>
+<style>
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: transparent;
+    pointer-events: none;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+  <canvas id="pointerCanvas"></canvas>
+  <script>
+    (function () {
+      'use strict';
+      const { ipcRenderer } = require('electron');
+      const canvas = document.getElementById('pointerCanvas');
+      const ctx = canvas.getContext('2d');
+      const LIFETIME_MS = 3000;
+      const FADE_MS = 600;
+      let pointer = null;
+      let rafId = 0;
+
+      function resize() {
+        const dpr = window.devicePixelRatio || 1;
+        canvas.width = Math.round(window.innerWidth * dpr);
+        canvas.height = Math.round(window.innerHeight * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      function drawArrow(x, y, alpha) {
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(x, y);
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+        ctx.shadowBlur = 8;
+        ctx.shadowOffsetY = 2;
+
+        // Ring around the tip.
+        ctx.beginPath();
+        ctx.arc(0, 0, 24, 0, Math.PI * 2);
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = '#111827';
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, 0, 24, 0, Math.PI * 2);
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = '#facc15';
+        ctx.stroke();
+
+        // Yellow arrow cursor.
+        ctx.shadowBlur = 6;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, 30);
+        ctx.lineTo(8, 23);
+        ctx.lineTo(13, 34);
+        ctx.lineTo(18, 32);
+        ctx.lineTo(13, 21);
+        ctx.lineTo(23, 21);
+        ctx.closePath();
+        ctx.fillStyle = '#facc15';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#111827';
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function render() {
+        rafId = 0;
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        ctx.clearRect(0, 0, w, h);
+        if (!pointer) return;
+        const elapsed = Date.now() - pointer.at;
+        if (elapsed >= LIFETIME_MS) {
+          pointer = null;
+          return;
+        }
+        const remaining = LIFETIME_MS - elapsed;
+        const alpha = remaining < FADE_MS ? Math.max(0, remaining / FADE_MS) : 1;
+        drawArrow(pointer.x * w, pointer.y * h, alpha);
+        rafId = requestAnimationFrame(render);
+      }
+
+      function schedule() {
+        if (!rafId) rafId = requestAnimationFrame(render);
+      }
+
+      ipcRenderer.on('help-overlay-pointer', (_event, payload) => {
+        if (!payload || typeof payload.x !== 'number' || typeof payload.y !== 'number') return;
+        pointer = {
+          x: Math.max(0, Math.min(1, payload.x)),
+          y: Math.max(0, Math.min(1, payload.y)),
+          at: Date.now()
+        };
+        schedule();
+      });
+
+      ipcRenderer.on('help-overlay-clear', () => {
+        pointer = null;
+        ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+      });
+
+      window.addEventListener('resize', () => {
+        resize();
+        schedule();
+      });
+
+      resize();
+    })();
+  </script>
+</body>
+</html>

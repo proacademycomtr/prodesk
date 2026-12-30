@@ -61,6 +61,26 @@ jobs:
         working-directory: student-app
         run: npm rebuild active-win
 
+      - name: Download cloudflared for the Help Session tunnel
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p teacher-app/vendor/cloudflared
+          case "${{ matrix.platform }}" in
+            win)
+              curl -fsSL -o teacher-app/vendor/cloudflared/cloudflared.exe https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe
+              ;;
+            mac)
+              curl -fsSL -o /tmp/cloudflared.tgz https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-amd64.tgz
+              tar -xzf /tmp/cloudflared.tgz -C teacher-app/vendor/cloudflared
+              chmod +x teacher-app/vendor/cloudflared/cloudflared
+              ;;
+            linux)
+              curl -fsSL -o teacher-app/vendor/cloudflared/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+              chmod +x teacher-app/vendor/cloudflared/cloudflared
+              ;;
+          esac
+
       - name: Build teacher installers
         working-directory: teacher-app
         run: npm run ${{ matrix.script }} -- --publish never

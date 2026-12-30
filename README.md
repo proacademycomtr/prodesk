@@ -372,6 +372,30 @@ If the service is already using port `3001`, the Teacher app skips its own embed
 
 ---
 
+## Help Session (Tunnel)
+
+The Teacher app has a **Help Session** panel in the sidebar. The teacher starts a session and
+shares the link with a student. The student opens the link in a browser and clicks the button;
+the `prodesk://help?...` link opens **ProDesk Student**.
+
+- The help server runs on the teacher PC on `127.0.0.1:3002`, separate from the LAN server on
+  port `3001`. Only this small help server is opened through a `cloudflared` quick tunnel while a
+  session is active. The LAN server, exam locks, file endpoints and control endpoints are not
+  exposed.
+- In ProDesk Student the student sees an approval screen (accept or reject). After approval the
+  app sends the primary screen at a low frame rate (about 7 fps) and shows a **Stop** button.
+- The teacher sees the screen and can click it to show a yellow pointer on the student's screen
+  (about 3 seconds) and send one short line of text. No mouse or keyboard control is sent; the
+  student's own mouse and keyboard keep working.
+- A session lasts at most 30 minutes and accepts one student at a time. The link token is random
+  and works only while that session is active.
+- `cloudflared` is required. The app looks for `PRODESK_CLOUDFLARED_PATH`, a bundled binary in
+  `teacher-app/vendor/cloudflared/`, then `cloudflared` on `PATH`. Release builds download it
+  automatically. Some school networks block `trycloudflare.com`; if the tunnel cannot open, the
+  LAN features keep working.
+
+---
+
 ## Website & Student Setup Links
 
 ProDesk has a static website in [`docs/`](docs/) that GitHub Pages serves at
