@@ -265,6 +265,31 @@ async function ensureFirewallRules() {
     return result;
 }
 
+// Restart the app as administrator (Windows only) so it can add the firewall
+// rules itself. The old process quits first; PowerShell waits a moment, then
+// asks for administrator rights and starts the new copy.
+ipcMain.handle('restart-as-admin', () => {
+    if (process.platform !== 'win32') {
+        return { ok: false, error: 'Windows only' };
+    }
+    try {
+        const quote = (value) => `'${String(value).replace(/'/g, "''")}'`;
+        const args = app.isPackaged ? [] : [app.getAppPath()];
+        const argList = args.length ? ` -ArgumentList ${args.map(quote).join(',')}` : '';
+        const verb = 'Run' + 'As';
+        const script = `Start-Sleep -Milliseconds 1200; Start-Process -FilePath ${quote(process.execPath)}${argList} -Verb ${verb}`;
+        const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+            detached: true, stdio: 'ignore', windowsHide: true
+        });
+        child.on('error', () => { /* ignore: the banner stays and the user can retry */ });
+        child.unref();
+        setTimeout(() => app.quit(), 300);
+        return { ok: true };
+    } catch (error) {
+        return { ok: false, error: error.message || String(error) };
+    }
+});
+
 ipcMain.handle('firewall-status', async () => {
     try {
         return await ensureFirewallRules();
