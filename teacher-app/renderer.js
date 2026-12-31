@@ -156,8 +156,17 @@ async function checkFirewallStatus() {
 function setupFirewallWarning() {
     const banner = document.getElementById('firewallWarning');
     if (!banner) return;
+    const adminBtn = document.getElementById('firewallAdminBtn');
     const retryBtn = document.getElementById('firewallRetryBtn');
     const dismissBtn = document.getElementById('firewallDismissBtn');
+    if (adminBtn) {
+        adminBtn.addEventListener('click', async () => {
+            adminBtn.disabled = true;
+            let result = null;
+            try { result = await ipcRenderer.invoke('restart-as-admin'); } catch (_error) { /* ignore */ }
+            if (!result || !result.ok) adminBtn.disabled = false;
+        });
+    }
     if (retryBtn) {
         retryBtn.addEventListener('click', async () => {
             retryBtn.disabled = true;

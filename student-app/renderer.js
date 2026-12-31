@@ -33,6 +33,9 @@ let serverAddressDirty = false;
 let connectLoopToken = 0;
 let connectLoopTimer = null;
 let pickerTeachers = [];
+let pickerMode = '';
+let pickerSignature = '';
+let savedTeacherMissCount = 0;
 let connectionWatchTimer = null;
 let connectionWatchFailures = 0;
 let screenCaptureInterval = null;
@@ -1839,6 +1842,14 @@ async function runConnectionCycle(token, options = {}) {
         // Saved teacher choice: connect only to that teacher. Never jump to a
         // different teacher automatically (that would be wrong in a lesson).
         selected = teachers.find((teacher) => teacher.id === knownTeacherId) || null;
+        if (selected) {
+            savedTeacherMissCount = 0;
+        } else {
+            // Saved teacher did not answer. Keep searching in the background,
+            // and after a short grace period show the picker with a way out.
+            savedTeacherMissCount++;
+            if (savedTeacherMissCount >= 2) showTeacherPicker(teachers, 'missing');
+        }
     } else if (teachers.length === 1) {
         selected = teachers[0];
     } else if (teachers.length > 1) {
@@ -1941,14 +1952,26 @@ function createTeacherPicker() {
     overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;display:none;align-items:center;justify-content:center;background:rgba(4,8,18,.72);padding:20px;';
     overlay.innerHTML = `
       <div style="width:100%;max-width:420px;background:#111a2e;border:1px solid #2a3a5c;border-radius:14px;padding:20px;color:#e8eeff;font-family:Inter,'Segoe UI',sans-serif;box-shadow:0 18px 50px rgba(0,0,0,.45);">
-        <div style="font-size:15px;font-weight:700;margin-bottom:6px;">Choose your teacher</div>
-        <div style="font-size:12px;color:#9fb0cf;line-height:1.5;margin-bottom:12px;">More than one ProDesk Teacher was found on this network. Select your teacher once. ProDesk remembers the choice.</div>
+        <div id="teacherPickerTitle" style="font-size:15px;font-weight:700;margin-bottom:6px;">Choose your teacher</div>
+        <div id="teacherPickerSubtitle" style="font-size:12px;color:#9fb0cf;line-height:1.5;margin-bottom:12px;">More than one ProDesk Teacher was found on this network. Select your teacher once. ProDesk remembers the choice.</div>
+        <div id="teacherPickerEmpty" style="display:none;font-size:12px;color:#9fb0cf;line-height:1.5;margin-bottom:12px;">No ProDesk Teacher answered yet. Waiting for a teacher on this network...</div>
         <div id="teacherPickerList" style="display:flex;flex-direction:column;gap:8px;max-height:260px;overflow:auto;"></div>
+        <button id="teacherPickerChangeBtn" type="button" style="display:none;margin-top:12px;width:100%;padding:9px;border-radius:9px;border:0;background:#3b82f6;color:#fff;font-weight:700;cursor:pointer;">Change teacher</button>
         <button id="teacherPickerRetry" type="button" style="margin-top:12px;width:100%;padding:9px;border-radius:9px;border:1px solid #2a3a5c;background:transparent;color:#cdd6e6;font-weight:600;cursor:pointer;">Search again</button>
       </div>`;
     document.body.appendChild(overlay);
     const retry = overlay.querySelector('#teacherPickerRetry');
     if (retry) retry.addEventListener('click', () => {
+        hideTeacherPicker();
+        restartTeacherSearch();
+    });
+    const changeBtn = overlay.querySelector('#teacherPickerChangeBtn');
+    if (changeBtn) changeBtn.addEventListener('click', () => {
+        // Forget the saved teacher and start a fresh search.
+        knownTeacherId = '';
+        savedTeacherMissCount = 0;
+        try { localStorage.removeItem(TEACHER_ID_STORAGE_KEY); } catch (_) { /* ignore */ }
+        try { localStorage.removeItem('serverUrl'); } catch (_) { /* ignore */ }
         hideTeacherPicker();
         restartTeacherSearch();
     });
@@ -1959,13 +1982,32 @@ function hideTeacherPicker() {
     const overlay = document.getElementById('teacherPicker');
     if (overlay) overlay.style.display = 'none';
     pickerTeachers = [];
+    pickerMode = '';
+    pickerSignature = '';
 }
 
-function showTeacherPicker(teachers) {
-    pickerTeachers = teachers;
+function showTeacherPicker(teachers, mode = 'choose') {
     const overlay = createTeacherPicker();
     const list = overlay.querySelector('#teacherPickerList');
     if (!list) return;
+    const signature = mode + '|' + teachers.map((teacher) => `${teacher.id}|${teacher.url}`).join(',');
+    // While the saved teacher is missing the search repeats every few seconds.
+    // Keep the open picker stable so a click is not lost on each repeat.
+    if (overlay.style.display === 'flex' && pickerMode === mode && pickerSignature === signature) return;
+    pickerTeachers = teachers;
+    pickerMode = mode;
+    pickerSignature = signature;
+    const missing = mode === 'missing';
+    const titleEl = overlay.querySelector('#teacherPickerTitle');
+    const subtitleEl = overlay.querySelector('#teacherPickerSubtitle');
+    const emptyEl = overlay.querySelector('#teacherPickerEmpty');
+    const changeBtn = overlay.querySelector('#teacherPickerChangeBtn');
+    if (titleEl) titleEl.textContent = missing ? 'Teacher not found' : 'Choose your teacher';
+    if (subtitleEl) subtitleEl.textContent = missing
+        ? 'The saved teacher was not found on the network. ProDesk keeps searching. Choose a teacher below or click Change teacher.'
+        : 'More than one ProDesk Teacher was found on this network. Select your teacher once. ProDesk remembers the choice.';
+    if (emptyEl) emptyEl.style.display = missing && teachers.length === 0 ? 'block' : 'none';
+    if (changeBtn) changeBtn.style.display = missing ? 'block' : 'none';
     list.innerHTML = '';
     const nameCounts = {};
     teachers.forEach((teacher) => {
@@ -1994,6 +2036,7 @@ function restartTeacherSearch() {
     }
     destroySocket();
     connectLoopToken++;
+    savedTeacherMissCount = 0;
     const token = connectLoopToken;
     updateConnectionStatus('Searching for teacher...', false);
     void runConnectionCycle(token, {});
@@ -2055,6 +2098,7 @@ function openServerSocket(url, discovered) {
 
             stopConnectionWatchdog();
             hideTeacherPicker();
+            savedTeacherMissCount = 0;
             if (connectingTeacher && connectingTeacher.id) saveKnownTeacherId(connectingTeacher.id);
             connectingTeacher = null;
             serverAddressDirty = false;

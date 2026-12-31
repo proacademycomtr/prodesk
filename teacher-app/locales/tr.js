@@ -8,6 +8,7 @@
     "Students cannot find this PC on the network. Run this command as administrator, or start ProDesk Teacher as administrator:": "Öğrenciler bu bilgisayarı ağda bulamaz. Bu komutu yönetici olarak çalıştırın ya da ProDesk Teacher'ı yönetici olarak başlatın:",
     "The network must be set to Private or Domain in Windows.": "Windows'ta ağ türü Özel veya Alan olmalıdır.",
     "Try again": "Tekrar dene",
+    "Restart as administrator": "Yönetici olarak yeniden başlat",
     "Hide": "Gizle",
     "Start Help Session": "Yardım Oturumu Başlat",
     "Starting tunnel...": "Tünel başlatılıyor...",

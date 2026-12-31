@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Student app: when the saved teacher does not answer, the teacher picker opens with a **Change teacher** button that forgets the saved teacher and starts a new search; the search keeps running and the picker closes by itself when the saved teacher returns
+- Teacher app: the firewall warning banner has a **Restart as administrator** button that relaunches ProDesk Teacher with administrator rights so it can add the missing firewall rules
 - LAN auto-discovery (UDP port `3009`): ProDesk Student finds ProDesk Teacher on the same network without an IP address, remembers a stable teacher id, reconnects automatically after the teacher PC gets a new IP address, and shows a one-time teacher picker when more than one teacher is on the network
 - Teacher identity endpoint `GET /api/teacher-info` and persisted `instance.json` (`PRODESK_TEACHER_NAME` sets the name shown in the student teacher picker)
 - Teacher Windows installer adds firewall rules for TCP `3001` and UDP `3009`
