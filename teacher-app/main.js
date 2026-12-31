@@ -125,9 +125,40 @@ function getEmbeddedServerEntry() {
     return null;
 }
 
+// Base Electron settings folder (captured before a second copy changes it).
+let baseUserDataDir = '';
+try {
+    baseUserDataDir = app.getPath('userData');
+} catch (_e) {
+    baseUserDataDir = path.join(os.tmpdir(), 'prodesk');
+}
+
+// The second Teacher copy on the same PC must not share settings (teacher name,
+// saved address, theme, course-file list) with the first copy. Slot 0 keeps
+// the normal settings folder; slot 1 uses `<userData>-2`, slot 2 `<userData>-3`.
+function applySlotSettingsDir() {
+    if (embeddedServerSlot.index <= 0) return;
+    const isolatedDir = `${baseUserDataDir}-${embeddedServerSlot.index + 1}`;
+    try {
+        fs.mkdirSync(isolatedDir, { recursive: true });
+    } catch (_e) { /* ignore */ }
+    try {
+        app.setPath('userData', isolatedDir);
+        app.setPath('sessionData', isolatedDir);
+    } catch (_e) { /* ignore */ }
+}
+
+// Slot selection must run before the first window so the isolated settings
+// folder is active before the renderer reads localStorage.
+const slotReady = chooseEmbeddedServerSlot()
+    .then(() => { applySlotSettingsDir(); })
+    .catch(() => { /* keep slot 0 */ });
+
 function getEmbeddedServerDataDir() {
     try {
-        return path.join(app.getPath('userData'), 'prodesk-server-data');
+        // Server data (instance id, token, database) always stays under the
+        // base folder, so a second copy keeps its old student pairing.
+        return path.join(baseUserDataDir, 'prodesk-server-data');
     } catch (_e) {
         return path.join(os.tmpdir(), 'prodesk-server-data');
     }
@@ -791,7 +822,7 @@ app.on('ready', async () => {
         app.setAppUserModelId('com.prodesk.teacher');
     }
     ensureMacScreenPermission();
-    await chooseEmbeddedServerSlot();
+    await slotReady;
     startEmbeddedServer();
     createWindow();
 });
