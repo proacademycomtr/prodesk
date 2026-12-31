@@ -6971,11 +6971,23 @@ if (examBlockedSiteAddBtn && examBlockedSiteInput) {
     });
 }
 
+// Send the "Teacher name" field to the server so the student teacher picker
+// shows it instead of the PC name. An empty name (or the default "Teacher")
+// makes the server use the PC name.
+function sendTeacherNameToServer(name) {
+    try {
+        const pending = ipcRenderer.invoke('set-teacher-name', String(name || '').trim());
+        if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+    } catch (_error) { /* ignore */ }
+}
+
 if (teacherNameInput) {
     const savedTeacherName = localStorage.getItem('teacherName');
     teacherNameInput.value = savedTeacherName || teacherNameInput.value || 'Teacher';
+    sendTeacherNameToServer(teacherNameInput.value);
     teacherNameInput.addEventListener('change', (e) => {
         localStorage.setItem('teacherName', e.target.value.trim());
+        sendTeacherNameToServer(e.target.value);
     });
 }
 
@@ -8314,6 +8326,7 @@ function saveSettingsFromForm() {
     if (teacherNameInput) {
         teacherNameInput.value = nextName || 'Teacher';
     }
+    sendTeacherNameToServer(nextName);
 
     if (settingsThemeSelect) {
         applyThemeSetting(settingsThemeSelect.value === 'light' ? 'light' : 'dark');
@@ -8409,6 +8422,7 @@ function resetSettingsToDefaults() {
     if (teacherNameInput) {
         teacherNameInput.value = defaults.teacherName;
     }
+    sendTeacherNameToServer(defaults.teacherName);
 
     applyThemeSetting('dark');
     applySettingsExamDefaultsToExamPanel();
