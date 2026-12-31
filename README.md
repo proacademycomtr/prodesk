@@ -188,7 +188,7 @@ How ProDesk compares to established commercial classroom-management tools.
    empty: ProDesk Student finds the teacher on the same network automatically. If the teacher
    PC gets a new IP address later, the student app finds it again and reconnects by itself.
 4. Allow ProDesk through Windows Defender Firewall on the teacher PC when prompted (**Private networks**).
-   For source builds or an older install, add the UDP `3009` rule from [`NETWORK_SETUP.md`](NETWORK_SETUP.md).
+   For source builds or an older install, the Teacher app tries to add the TCP `3001` and UDP `3009` rules on every start. If it cannot (no admin rights), a warning banner shows the command from [`NETWORK_SETUP.md`](NETWORK_SETUP.md).
 5. If the network has more than one teacher PC, the student picks the teacher once from a list
    and ProDesk remembers the choice.
 

@@ -45,7 +45,7 @@ Look under the Wi-Fi or Ethernet adapter for:
 IPv4 Address. . . . . . . . . . . : 192.168.1.100
 ```
 
-**Step 2 — Allow ports `3001` (TCP) and `3009` (UDP) through the firewall** (PowerShell, *Run as Administrator*):
+**Step 2 — Allow ports `3001` (TCP) and `3009` (UDP) through the firewall** (PowerShell, *Run as Administrator*). ProDesk Teacher also tries this itself on every start; the commands below are for older installs or when the app runs without admin rights:
 
 ```powershell
 New-NetFirewallRule -DisplayName "ProDesk Server" -Direction Inbound -LocalPort 3001 -Protocol TCP -Action Allow
@@ -108,7 +108,8 @@ If the page loads or connects (no timeout), the server is reachable.
 | Student can't connect | Check both PCs are on the same network; verify port `3001` (TCP) is open on the teacher PC. |
 | Student cannot find the teacher automatically | Allow UDP port `3009` on the teacher PC (firewall rule above). Same subnet/VLAN is required. A saved or typed address still works as a fallback. |
 | Two teachers on one network | Each Teacher app has its own id. A new student picks a teacher once from a list; the choice is saved. A student never switches to another teacher automatically. |
-| Firewall is blocking | Run the `New-NetFirewallRule` command above (admin PowerShell). |
+| Two teachers on one PC | Start ProDesk Teacher a second time. The second copy uses TCP `3002`, UDP `3010`, its own data folder and the name `<PC> (2)`. ProDesk Student searches UDP `3009`–`3011` and shows both teachers in the picker. |
+| Firewall is blocking | The Teacher app tries to add the rules on every start. If it has no admin rights, a warning banner appears with the command to run (admin PowerShell). |
 | `EADDRINUSE :3001` | Another ProDesk/server is already running — close it, or run on a different port with `set PORT=3002`. |
 | Ping works but no connection | Confirm the Teacher app is actually running and the firewall rule exists. |
 | Different network / Wi-Fi | Put them on the same LAN, or join all PCs to one virtual network with a VPN (ZeroTier / Hamachi). The automatic search only works inside one LAN segment. |
