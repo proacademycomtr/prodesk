@@ -9,6 +9,9 @@ const dgram = require('dgram');
 const os = require('os');
 
 const DISCOVERY_PORT = Number(process.env.PRODESK_DISCOVERY_PORT) || 3009;
+// A second ProDesk Teacher copy on the same PC answers on the next port
+// (3010, then 3011). Ask on all three ports in one search.
+const DISCOVERY_PORT_COUNT = 3;
 const QUERY = Buffer.from(JSON.stringify({ prodesk: 'discover', v: 1 }), 'utf8');
 
 function subnetBroadcastAddress(address, netmask) {
@@ -38,7 +41,10 @@ function getDiscoveryTargets() {
 function discoverTeachers(options = {}) {
     const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 1000;
     const knownId = String(options.knownId || '').trim();
-    const port = Number(options.port) || DISCOVERY_PORT;
+    const basePort = Number(options.port) || DISCOVERY_PORT;
+    const portCount = Math.max(1, Number(options.portCount) || DISCOVERY_PORT_COUNT);
+    const ports = [];
+    for (let i = 0; i < portCount; i++) ports.push(basePort + i);
     const targets = getDiscoveryTargets();
 
     return new Promise((resolve) => {
@@ -63,9 +69,11 @@ function discoverTeachers(options = {}) {
         const sendQuery = () => {
             if (!socket || finished) return;
             for (const target of targets) {
-                try {
-                    socket.send(QUERY, 0, QUERY.length, port, target, () => { /* best effort */ });
-                } catch (_error) { /* ignore one target */ }
+                for (const port of ports) {
+                    try {
+                        socket.send(QUERY, 0, QUERY.length, port, target, () => { /* best effort */ });
+                    } catch (_error) { /* ignore one target/port */ }
+                }
             }
         };
 
@@ -115,4 +123,4 @@ function discoverTeachers(options = {}) {
     });
 }
 
-module.exports = { discoverTeachers, getDiscoveryTargets, subnetBroadcastAddress, DISCOVERY_PORT };
+module.exports = { discoverTeachers, getDiscoveryTargets, subnetBroadcastAddress, DISCOVERY_PORT, DISCOVERY_PORT_COUNT };

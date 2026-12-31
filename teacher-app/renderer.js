@@ -102,6 +102,16 @@ async function renderEmbeddedServerNotice() {
         const port = info.port || 3001;
         portEl.textContent = String(port);
 
+        // A second Teacher copy on the same PC runs its server on a different
+        // port (3002, 3003, ...). Point the local UI at that port when the
+        // address field still holds a loopback address.
+        const localUrl = `http://localhost:${port}`;
+        const currentInput = serverAddressInput ? String(serverAddressInput.value || '').trim() : '';
+        if (!currentInput || /^(https?:\/\/)?(localhost|127\.0\.0\.1|::1)(:\d+)?\/?$/i.test(currentInput)) {
+            serverUrl = localUrl;
+            if (serverAddressInput) serverAddressInput.value = localUrl;
+        }
+
         const addresses = Array.isArray(info.addresses) ? info.addresses : [];
         const fallback = addresses.length === 0 ? [{ name: 'local', address: 'localhost' }] : addresses;
         addressesEl.innerHTML = fallback.map((entry) => {
@@ -119,6 +129,45 @@ async function renderEmbeddedServerNotice() {
         embeddedServerRunning = false;
         notice.style.display = 'none';
     }
+}
+
+// Windows Firewall check for old installs: the main process tries to add the
+// TCP server rule and the UDP discovery rule for the active ports. If that
+// fails (no admin rights), show a banner with the command to run.
+async function checkFirewallStatus() {
+    const banner = document.getElementById('firewallWarning');
+    const commandEl = document.getElementById('firewallWarningCommand');
+    if (!banner) return;
+    try {
+        const result = await ipcRenderer.invoke('firewall-status');
+        if (!result || result.ok || result.skipped) {
+            banner.style.display = 'none';
+            return;
+        }
+        const failed = (result.rules || []).filter((rule) => rule.status === 'failed');
+        const commands = failed.map((rule) => rule.command).filter(Boolean);
+        if (commandEl) commandEl.textContent = commands.join(' & ');
+        banner.style.display = 'block';
+    } catch (_error) {
+        banner.style.display = 'none';
+    }
+}
+
+function setupFirewallWarning() {
+    const banner = document.getElementById('firewallWarning');
+    if (!banner) return;
+    const retryBtn = document.getElementById('firewallRetryBtn');
+    const dismissBtn = document.getElementById('firewallDismissBtn');
+    if (retryBtn) {
+        retryBtn.addEventListener('click', async () => {
+            retryBtn.disabled = true;
+            try { await checkFirewallStatus(); } finally { retryBtn.disabled = false; }
+        });
+    }
+    if (dismissBtn) {
+        dismissBtn.addEventListener('click', () => { banner.style.display = 'none'; });
+    }
+    void checkFirewallStatus();
 }
 
 function closeTeacherSocket() {
@@ -6757,6 +6806,7 @@ console.log('Teacher dashboard renderer loaded');
 // Set default server URL from environment or config
 initializeServerUrl();
 renderEmbeddedServerNotice();
+setupFirewallWarning();
 updateInputToggleButtons();
 
 // Restore exam blocked sites + URL mode from localStorage

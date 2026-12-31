@@ -1967,6 +1967,7 @@ function showTeacherPicker(teachers) {
     const list = overlay.querySelector('#teacherPickerList');
     if (!list) return;
     list.innerHTML = '';
+    const nameCounts = {};
     teachers.forEach((teacher) => {
         const button = document.createElement('button');
         button.type = 'button';
@@ -1974,7 +1975,11 @@ function showTeacherPicker(teachers) {
         button.innerHTML = '<div style="font-weight:700;font-size:13px;"></div><div style="font-size:11px;color:#9fb0cf;margin-top:2px;"></div>';
         const nameEl = button.firstElementChild;
         const addrEl = button.lastElementChild;
-        if (nameEl) nameEl.textContent = teacher.name || 'ProDesk Teacher';
+        // Two teachers with the same name (e.g. same PC, two copies): show (2).
+        const baseName = teacher.name || 'ProDesk Teacher';
+        nameCounts[baseName] = (nameCounts[baseName] || 0) + 1;
+        const displayName = nameCounts[baseName] > 1 ? `${baseName} (${nameCounts[baseName]})` : baseName;
+        if (nameEl) nameEl.textContent = displayName;
         if (addrEl) addrEl.textContent = teacher.url;
         button.addEventListener('click', () => connectToTeacher(teacher));
         list.appendChild(button);

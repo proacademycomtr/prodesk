@@ -47,6 +47,7 @@ with no cloud and no student data leaving the building.
 4. **Teacher PC gets a new IP address?** The student app finds the teacher again within
    a few seconds and reconnects by itself. No setting change is needed.
 5. **Two teachers on one network?** A new student sees a list and picks a teacher once.
+6. **Two teachers on one PC?** Open ProDesk Teacher a second time. The second copy uses its own port and name (`<PC> (2)`), so students can pick either teacher.
    ProDesk remembers the choice. A student never switches to another teacher by itself.
 
 ## C. Dashboard & Live Monitoring

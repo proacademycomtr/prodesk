@@ -5,7 +5,8 @@ const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
 const url = require('url');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
+const net = require('net');
 
 // Load .env (kept out of git) — lets you set a fixed secret PRODESK_TEACHER_TOKEN
 // instead of the auto-generated per-PC one. Checked next to this file (dev source /
@@ -41,6 +42,55 @@ ipcMain.on('set-exam-running', (_event, running) => {
 // the server. Students and the teacher UI all connect to this PC's IP.
 let embeddedServerStartedAt = 0;
 let teacherToken = '';
+// Which server slot this copy uses. Slot 0 is the normal single-teacher PC:
+// TCP 3001, UDP 3009, data dir `prodesk-server-data`. When 3001 is already
+// taken (a second ProDesk Teacher copy on the same PC), the app moves to the
+// next slot: TCP 3002, UDP 3010, data dir `prodesk-server-data-2`. Each slot
+// has its own identity (instance.json) and its own name, so students see two
+// separate teachers.
+const embeddedServerSlot = { index: 0, port: 3001, discoveryPort: 3009 };
+const EMBEDDED_SERVER_MAX_SLOTS = 3;
+const DISCOVERY_PORT_BASE = 3009;
+
+function isTcpPortFree(port) {
+    return new Promise((resolve) => {
+        const probe = net.createServer();
+        let done = false;
+        const finish = (free) => {
+            if (done) return;
+            done = true;
+            try { probe.close(); } catch (_e) { /* ignore */ }
+            resolve(free);
+        };
+        probe.once('error', () => finish(false));
+        probe.once('listening', () => finish(true));
+        try {
+            probe.listen(port, '0.0.0.0');
+        } catch (_e) {
+            finish(false);
+        }
+    });
+}
+
+async function chooseEmbeddedServerSlot() {
+    const basePort = Number(process.env.PORT) || 3001;
+    const baseDiscovery = Number(process.env.PRODESK_DISCOVERY_PORT) || DISCOVERY_PORT_BASE;
+    for (let i = 0; i < EMBEDDED_SERVER_MAX_SLOTS; i++) {
+        const port = basePort + i;
+        if (await isTcpPortFree(port)) {
+            embeddedServerSlot.index = i;
+            embeddedServerSlot.port = port;
+            embeddedServerSlot.discoveryPort = baseDiscovery + i;
+            return embeddedServerSlot;
+        }
+    }
+    // All slots busy: keep the old behaviour (server code falls back to
+    // client-only mode when the port is already in use).
+    embeddedServerSlot.index = 0;
+    embeddedServerSlot.port = basePort;
+    embeddedServerSlot.discoveryPort = baseDiscovery;
+    return embeddedServerSlot;
+}
 
 // Load (or first-time generate) the shared teacher auth token, persisted in the
 // server data dir so it's stable across restarts.
@@ -89,13 +139,21 @@ function startEmbeddedServer() {
         return;
     }
 
-    const dataDir = getEmbeddedServerDataDir();
+    const slot = embeddedServerSlot.index;
+    const baseDataDir = getEmbeddedServerDataDir();
+    // Each slot gets its own data folder, so it also gets its own instance id.
+    const dataDir = slot === 0 ? baseDataDir : `${baseDataDir}-${slot + 1}`;
     try {
         fs.mkdirSync(dataDir, { recursive: true });
     } catch (_e) { /* ignore */ }
 
     process.env.PRODESK_DATA_DIR = dataDir;
-    process.env.PORT = process.env.PORT || '3001';
+    process.env.PORT = String(embeddedServerSlot.port);
+    process.env.PRODESK_DISCOVERY_PORT = String(embeddedServerSlot.discoveryPort);
+    if (slot > 0 && !String(process.env.PRODESK_TEACHER_NAME || '').trim()) {
+        // A second copy on the same PC shows a different name in the student picker.
+        process.env.PRODESK_TEACHER_NAME = `${os.hostname()} (${slot + 1})`;
+    }
 
     // Shared teacher token: only this Teacher app (and whoever it shares the token
     // with) can register as a teacher and control students. Prefer a value from .env
@@ -139,10 +197,87 @@ ipcMain.handle('embedded-server-info', () => {
     return {
         running: Boolean(embeddedServerStartedAt),
         startedAt: embeddedServerStartedAt,
-        port: Number(process.env.PORT) || 3001,
+        port: embeddedServerSlot.port,
+        discoveryPort: embeddedServerSlot.discoveryPort,
+        slot: embeddedServerSlot.index,
         dataDir: process.env.PRODESK_DATA_DIR || null,
         addresses: getLanIPv4Addresses()
     };
+});
+
+// ===== Windows Firewall check =====
+// Old installs (before the NSIS firewall rules existed) have no rule for
+// UDP 3009, so LAN auto-discovery fails silently. On startup we check the
+// rules for the active ports and try to add them. Adding needs admin rights.
+// When it fails, the renderer shows a warning banner with the command to run.
+function runNetsh(args) {
+    return new Promise((resolve) => {
+        try {
+            execFile('netsh', args, { windowsHide: true, timeout: 15000 }, (error, stdout, stderr) => {
+                resolve({
+                    ok: !error,
+                    stdout: String(stdout || ''),
+                    stderr: String(stderr || ''),
+                    error: error ? (error.message || String(error)) : ''
+                });
+            });
+        } catch (error) {
+            resolve({ ok: false, stdout: '', stderr: '', error: error.message || String(error) });
+        }
+    });
+}
+
+function getFirewallRulesForSlot() {
+    const suffix = embeddedServerSlot.index > 0 ? ` ${embeddedServerSlot.index + 1}` : '';
+    return [
+        { name: `ProDesk Teacher Server${suffix}`, proto: 'TCP', port: embeddedServerSlot.port },
+        { name: `ProDesk Teacher Discovery${suffix}`, proto: 'UDP', port: embeddedServerSlot.discoveryPort }
+    ];
+}
+
+function firewallCommandFor(rule) {
+    return `netsh advfirewall firewall add rule name="${rule.name}" dir=in action=allow protocol=${rule.proto} localport=${rule.port} profile=private,domain`;
+}
+
+async function ensureFirewallRules() {
+    if (process.platform !== 'win32') {
+        return { ok: true, skipped: true, rules: [] };
+    }
+    const result = { ok: true, skipped: false, rules: [] };
+    for (const rule of getFirewallRulesForSlot()) {
+        const exists = await runNetsh(['advfirewall', 'firewall', 'show', 'rule', `name=${rule.name}`]);
+        if (exists.ok) {
+            result.rules.push({ ...rule, status: 'present' });
+            continue;
+        }
+        const added = await runNetsh([
+            'advfirewall', 'firewall', 'add', 'rule',
+            `name=${rule.name}`, 'dir=in', 'action=allow',
+            `protocol=${rule.proto}`, `localport=${rule.port}`, 'profile=private,domain'
+        ]);
+        if (added.ok) {
+            result.rules.push({ ...rule, status: 'added' });
+        } else {
+            result.ok = false;
+            result.rules.push({ ...rule, status: 'failed', command: firewallCommandFor(rule) });
+        }
+    }
+    return result;
+}
+
+ipcMain.handle('firewall-status', async () => {
+    try {
+        return await ensureFirewallRules();
+    } catch (error) {
+        return {
+            ok: false,
+            skipped: false,
+            rules: getFirewallRulesForSlot().map((rule) => ({
+                ...rule, status: 'failed', command: firewallCommandFor(rule)
+            })),
+            error: error.message || String(error)
+        };
+    }
 });
 
 // ===== Direct file-sharing HTTP server =====
@@ -604,13 +739,14 @@ function ensureMacScreenPermission() {
     } catch (_error) { /* ignore */ }
 }
 
-app.on('ready', () => {
+app.on('ready', async () => {
     // Required on Windows so chat toast notifications show the app name
     // (instead of "electron.app.Electron") and appear in the Action Center.
     if (process.platform === 'win32') {
         app.setAppUserModelId('com.prodesk.teacher');
     }
     ensureMacScreenPermission();
+    await chooseEmbeddedServerSlot();
     startEmbeddedServer();
     createWindow();
 });
