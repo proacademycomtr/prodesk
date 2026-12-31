@@ -56,6 +56,18 @@ function loadOrCreateInstanceInfo() {
 }
 const INSTANCE_INFO = loadOrCreateInstanceInfo();
 
+// Name shown to students in the discovery reply and /api/teacher-info.
+// The Teacher app sends the "Teacher name" field over IPC. When the field is
+// empty (or still the default "Teacher"), the PC name is used.
+const PC_FALLBACK_NAME = INSTANCE_INFO.name;
+let customTeacherName = '';
+function setTeacherName(value) {
+    const name = String(value == null ? '' : value).trim().replace(/\s+/g, ' ').slice(0, 60);
+    customTeacherName = name && !/^teacher$/i.test(name) ? name : '';
+    INSTANCE_INFO.name = customTeacherName || PC_FALLBACK_NAME;
+    return INSTANCE_INFO.name;
+}
+
 // Middleware
 app.use(cors());
 app.use(express.json());
@@ -3336,6 +3348,8 @@ server.listen(PORT, () => {
         getInfo: () => ({ id: INSTANCE_INFO.id, name: INSTANCE_INFO.name, port: PORT })
     });
 });
+
+module.exports = { setTeacherName };
 
 // Graceful shutdown
 process.on('SIGTERM', () => {

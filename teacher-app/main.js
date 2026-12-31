@@ -42,6 +42,10 @@ ipcMain.on('set-exam-running', (_event, running) => {
 // the server. Students and the teacher UI all connect to this PC's IP.
 let embeddedServerStartedAt = 0;
 let teacherToken = '';
+// Module of the embedded server (server/index.js) so the app can pass the
+// "Teacher name" field to it at runtime.
+let embeddedServerModule = null;
+let teacherNameFromUi = '';
 // Which server slot this copy uses. Slot 0 is the normal single-teacher PC:
 // TCP 3001, UDP 3009, data dir `prodesk-server-data`. When 3001 is already
 // taken (a second ProDesk Teacher copy on the same PC), the app moves to the
@@ -162,7 +166,10 @@ function startEmbeddedServer() {
     process.env.PRODESK_TEACHER_TOKEN = teacherToken;
 
     try {
-        require(entry);
+        embeddedServerModule = require(entry);
+        if (embeddedServerModule && typeof embeddedServerModule.setTeacherName === 'function') {
+            embeddedServerModule.setTeacherName(teacherNameFromUi);
+        }
         embeddedServerStartedAt = Date.now();
         console.log('[EMBEDDED SERVER] Started, data dir:', dataDir);
     } catch (error) {
@@ -268,6 +275,19 @@ async function ensureFirewallRules() {
 // Restart the app as administrator (Windows only) so it can add the firewall
 // rules itself. The old process quits first; PowerShell waits a moment, then
 // asks for administrator rights and starts the new copy.
+// The "Teacher name" field is sent from the renderer. The embedded server puts
+// this name in its discovery reply and /api/teacher-info, so students see the
+// teacher name instead of the PC name.
+ipcMain.handle('set-teacher-name', (_event, name) => {
+    teacherNameFromUi = String(name == null ? '' : name).trim();
+    try {
+        if (embeddedServerModule && typeof embeddedServerModule.setTeacherName === 'function') {
+            return { ok: true, name: embeddedServerModule.setTeacherName(teacherNameFromUi) };
+        }
+    } catch (_error) { /* ignore */ }
+    return { ok: false };
+});
+
 ipcMain.handle('restart-as-admin', () => {
     if (process.platform !== 'win32') {
         return { ok: false, error: 'Windows only' };
